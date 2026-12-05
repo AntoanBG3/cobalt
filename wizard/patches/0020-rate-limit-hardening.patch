@@ -1,0 +1,570 @@
+From 00192a5c4b98cde9aecb7abb0519e8d553079e4c Mon Sep 17 00:00:00 2001
+From: wizard <wizard@local>
+Date: Sun, 6 Dec 2026 01:38:14 +0200
+Subject: [PATCH] api: fix session rate-limit and JWT expiry bugs, add global
+ caps and access logging
+
+---
+ api/src/core/api.js                   | 118 ++++++++++++-
+ api/src/core/env.js                   |  16 +-
+ api/src/security/api-keys.js          |   4 +-
+ api/src/security/jwt.js               |   7 +-
+ api/test/rate-limit-hardening.test.js | 239 ++++++++++++++++++++++++++
+ 5 files changed, 373 insertions(+), 11 deletions(-)
+ create mode 100644 api/test/rate-limit-hardening.test.js
+
+diff --git a/api/src/core/api.js b/api/src/core/api.js
+index d1f6545..f44fd89 100644
+--- a/api/src/core/api.js
++++ b/api/src/core/api.js
+@@ -16,7 +16,7 @@ import { createStore } from "../store/redis-ratelimit.js";
+ import { randomizeCiphers } from "../misc/randomize-ciphers.js";
+ import { verifyTurnstileToken } from "../security/turnstile.js";
+ import { friendlyServiceName } from "../processing/service-alias.js";
+-import { verifyStream } from "../stream/manage.js";
++import { verifyStream, destroyInternalStream } from "../stream/manage.js";
+ import { createResponse, normalizeRequest, getIP } from "../processing/request.js";
+ import { setupTunnelHandler } from "./itunnel.js";
+ 
+@@ -40,10 +40,13 @@ const corsConfig = env.corsWildcard ? {} : {
+ }
+ 
+ const fail = (res, code, context) => {
++    if (res.req) res.req._logError = code;
+     const { status, body } = createResponse("error", { code, context });
+     res.status(status).json(body);
+ }
+ 
++const transcodeTypes = new Set(['merge', 'remux', 'mute', 'audio', 'gif']);
++
+ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+     const startTime = new Date();
+     const startTimestamp = startTime.getTime();
+@@ -65,7 +68,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+ 
+     const serverInfo = getServerInfo();
+ 
+-    const handleRateExceeded = (_, res) => {
++    const handleRateExceeded = (req, res) => {
++        req._logError = "error.api.rate_exceeded";
+         const { body } = createResponse("error", {
+             code: "error.api.rate_exceeded",
+             context: {
+@@ -97,6 +101,26 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+         handler: handleRateExceeded
+     });
+ 
++    const globalApiLimiter = rateLimit({
++        windowMs: env.globalRateLimitWindow * 1000,
++        limit: () => env.globalRateLimitMax,
++        standardHeaders: false,
++        legacyHeaders: false,
++        skip: (req) => !env.globalRateLimitMax || req.authType === "key",
++        keyGenerator: () => "global",
++        store: await createStore('global_api'),
++        handler: (req, res) => {
++            req._logError = "error.api.rate_exceeded.global";
++            const { body } = createResponse("error", {
++                code: "error.api.rate_exceeded",
++                context: {
++                    limit: env.globalRateLimitWindow
++                }
++            });
++            return res.status(429).json(body);
++        }
++    });
++
+     const apiTunnelLimiter = rateLimit({
+         windowMs: env.tunnelRateLimitWindow * 1000,
+         limit: env.tunnelRateLimitMax,
+@@ -104,13 +128,61 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+         legacyHeaders: false,
+         keyGenerator: req => keyGenerator(req),
+         store: await createStore('tunnel'),
+-        handler: (_, res) => {
++        handler: (req, res) => {
++            req._logError = "error.api.rate_exceeded";
+             return res.sendStatus(429);
+         }
+     });
+ 
++    const globalTunnelLimiter = rateLimit({
++        windowMs: env.globalTunnelRateLimitWindow * 1000,
++        limit: () => env.globalTunnelRateLimitMax,
++        standardHeaders: false,
++        legacyHeaders: false,
++        skip: () => !env.globalTunnelRateLimitMax,
++        keyGenerator: () => "global",
++        store: await createStore('global_tunnel'),
++        handler: (req, res) => {
++            req._logError = "error.api.rate_exceeded.global";
++            return res.sendStatus(429);
++        }
++    });
++
++    let activeTranscodes = 0;
++
+     app.set('trust proxy', ['loopback', 'uniquelocal']);
+ 
++    if (env.accessLog) {
++        app.use((req, res, next) => {
++            const startedAt = Date.now();
++            res.on('finish', () => {
++                let ip = 'unknown';
++                let ipTag = 'unknown';
++                try {
++                    ip = getIP(req);
++                    ipTag = hashHmac(ip, 'rate').toString('base64url').slice(0, 8);
++                } catch {}
++                if (req.method === 'GET' && req.path === '/' && (ip === '127.0.0.1' || ip === '::1')) {
++                    return;
++                }
++                const parts = [
++                    '[access]',
++                    new Date().toISOString(),
++                    req.method,
++                    req.path,
++                    res.statusCode,
++                    `${Date.now() - startedAt}ms`,
++                    `ip=${ipTag}`,
++                    `auth=${req.authType || 'none'}`,
++                ];
++                if (req._logService) parts.push(`svc=${req._logService}`);
++                if (req._logError) parts.push(`err=${req._logError}`);
++                console.log(parts.join(' '));
++            });
++            next();
++        });
++    }
++
+     app.use('/', cors({
+         methods: ['GET', 'POST'],
+         exposedHeaders: [
+@@ -184,7 +256,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+                 return fail(res, "error.api.auth.jwt.invalid");
+             }
+ 
+-            req.rateLimitKey = hashHmac(token, 'rate');
++            // Leave req.rateLimitKey unset so apiLimiter keys by stringified
++            // IP hash instead of a raw Buffer or per-JWT token.
+             req.authType = "session";
+         } catch {
+             return fail(res, "error.api.generic");
+@@ -192,7 +265,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+         next();
+     });
+ 
+-    app.post('/', apiLimiter);
++    app.post('/', apiLimiter, globalApiLimiter);
+     app.use('/', express.json({ limit: 1024 }));
+ 
+     app.use('/', (err, _, res, next) => {
+@@ -262,6 +335,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+             return fail(res, `error.api.${parsed.error}`, context);
+         }
+ 
++        req._logService = parsed.host;
++
+         try {
+             const result = await match({
+                 host: parsed.host,
+@@ -270,6 +345,9 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+                 authType: req.authType ?? "none",
+             });
+ 
++            if (result.body?.status === "error") {
++                req._logError = result.body?.error?.code;
++            }
+             res.status(result.status).json(result.body);
+         } catch {
+             fail(res, "error.api.generic");
+@@ -285,7 +363,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+         ...corsConfig,
+     }));
+ 
+-    app.get('/tunnel', apiTunnelLimiter, async (req, res) => {
++    app.get('/tunnel', apiTunnelLimiter, globalTunnelLimiter, async (req, res) => {
+         const id = String(req.query.id);
+         const exp = String(req.query.exp);
+         const sig = String(req.query.sig);
+@@ -309,6 +387,34 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
+             return res.status(streamInfo.status).end();
+         }
+ 
++        req._logService = streamInfo.service;
++
++        const isTranscode = transcodeTypes.has(streamInfo.type);
++        if (isTranscode && env.maxConcurrentTranscodes > 0) {
++            if (activeTranscodes >= env.maxConcurrentTranscodes) {
++                [streamInfo.urls].flat().forEach(destroyInternalStream);
++                if (streamInfo.subtitles) destroyInternalStream(streamInfo.subtitles);
++                req._logError = "error.api.capacity";
++                return res.sendStatus(503);
++            }
++
++            activeTranscodes++;
++            let released = false;
++            const release = () => {
++                if (released) return;
++                released = true;
++                activeTranscodes = Math.max(0, activeTranscodes - 1);
++            };
++            res.once('close', release);
++            res.once('finish', release);
++            if (res.destroyed || res.writableEnded) {
++                release();
++                [streamInfo.urls].flat().forEach(destroyInternalStream);
++                if (streamInfo.subtitles) destroyInternalStream(streamInfo.subtitles);
++                return;
++            }
++        }
++
+         if (streamInfo.type === 'proxy') {
+             streamInfo.range = req.headers['range'];
+         }
+diff --git a/api/src/core/env.js b/api/src/core/env.js
+index 4afaa17..5f01b26 100644
+--- a/api/src/core/env.js
++++ b/api/src/core/env.js
+@@ -38,6 +38,11 @@ const subscribe = (keys, fn) => {
+     }
+ }
+ 
++const parsePositiveInt = (value, fallback = 0) => {
++    const parsed = Number.parseInt(value, 10);
++    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
++};
++
+ export const loadEnvs = (env = process.env) => {
+     const allServices = new Set(Object.keys(services));
+     const disabledServices = env.DISABLED_SERVICES?.split(',') || [];
+@@ -75,9 +80,18 @@ export const loadEnvs = (env = process.env) => {
+         rateLimitWindow: (env.RATELIMIT_WINDOW && parseInt(env.RATELIMIT_WINDOW)) || 60,
+         rateLimitMax: (env.RATELIMIT_MAX && parseInt(env.RATELIMIT_MAX)) || 20,
+ 
++        globalRateLimitWindow: parsePositiveInt(env.GLOBAL_RATELIMIT_WINDOW, 60),
++        globalRateLimitMax: parsePositiveInt(env.GLOBAL_RATELIMIT_MAX, 0),
++
+         tunnelRateLimitWindow: (env.TUNNEL_RATELIMIT_WINDOW && parseInt(env.TUNNEL_RATELIMIT_WINDOW)) || 60,
+         tunnelRateLimitMax: (env.TUNNEL_RATELIMIT_MAX && parseInt(env.TUNNEL_RATELIMIT_MAX)) || 40,
+ 
++        globalTunnelRateLimitWindow: parsePositiveInt(env.GLOBAL_TUNNEL_RATELIMIT_WINDOW, 60),
++        globalTunnelRateLimitMax: parsePositiveInt(env.GLOBAL_TUNNEL_RATELIMIT_MAX, 0),
++
++        maxConcurrentTranscodes: parsePositiveInt(env.MAX_CONCURRENT_TRANSCODES, 0),
++        accessLog: env.ACCESS_LOG === '1',
++
+         sessionRateLimitWindow: (env.SESSION_RATELIMIT_WINDOW && parseInt(env.SESSION_RATELIMIT_WINDOW)) || 60,
+         sessionRateLimit:
+             // backwards compatibility with SESSION_RATELIMIT
+@@ -101,7 +115,7 @@ export const loadEnvs = (env = process.env) => {
+         turnstileSitekey: env.TURNSTILE_SITEKEY,
+         turnstileSecret: env.TURNSTILE_SECRET,
+         jwtSecret: env.JWT_SECRET,
+-        jwtLifetime: env.JWT_EXPIRY || 120,
++        jwtLifetime: parsePositiveInt(env.JWT_EXPIRY, 120),
+ 
+         sessionEnabled: env.TURNSTILE_SITEKEY
+                             && env.TURNSTILE_SECRET
+diff --git a/api/src/security/api-keys.js b/api/src/security/api-keys.js
+index f2e9e6d..c7a46a1 100644
+--- a/api/src/security/api-keys.js
++++ b/api/src/security/api-keys.js
+@@ -114,7 +114,7 @@ const formatKeys = (keyData) => {
+         if (data.ips) {
+             formatted[key].ips = data.ips.map(addr => {
+                 if (ip.isValid(addr)) {
+-                    const parsed = ip.parse(addr);
++                    const parsed = ip.process(addr);
+                     const range = parsed.kind() === 'ipv6' ? 128 : 32;
+                     return [ parsed, range ];
+                 }
+@@ -208,7 +208,7 @@ export const validateAuthorization = (req) => {
+     if (matchingKey.ips) {
+         let addr;
+         try {
+-            addr = ip.parse(req.ip);
++            addr = ip.process(req.ip);
+         } catch {
+             return err("invalid_ip");
+         }
+diff --git a/api/src/security/jwt.js b/api/src/security/jwt.js
+index 557f0b6..79facb3 100644
+--- a/api/src/security/jwt.js
++++ b/api/src/security/jwt.js
+@@ -19,7 +19,8 @@ const getIPHash = (ip) =>
+         makeHmac(ip).slice(0, 8);
+ 
+ const generate = (ip) => {
+-    const exp = Math.floor(new Date().getTime() / 1000) + env.jwtLifetime;
++    const lifetime = Number(env.jwtLifetime);
++    const exp = Math.floor(new Date().getTime() / 1000) + lifetime;
+ 
+     const header = toBase64URL(JSON.stringify({
+         alg: "HS256",
+@@ -36,7 +37,7 @@ const generate = (ip) => {
+ 
+     return {
+         token: `${header}.${payload}.${signature}`,
+-        exp: env.jwtLifetime - 2,
++        exp: lifetime - 2,
+     };
+ }
+ 
+@@ -57,6 +58,8 @@ const verify = (jwt, ip) => {
+     const data = JSON.parse(fromBase64URL(payload));
+ 
+     return getIPHash(ip) === data.sub
++            && typeof data.exp === "number"
++            && Number.isFinite(data.exp)
+             && timestamp <= data.exp;
+ }
+ 
+diff --git a/api/test/rate-limit-hardening.test.js b/api/test/rate-limit-hardening.test.js
+new file mode 100644
+index 0000000..d0559c8
+--- /dev/null
++++ b/api/test/rate-limit-hardening.test.js
+@@ -0,0 +1,239 @@
++import assert from "node:assert/strict";
++import { createHmac } from "node:crypto";
++import { once } from "node:events";
++import { mkdtemp, rm, writeFile } from "node:fs/promises";
++import { createServer } from "node:http";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { after, before, test } from "node:test";
++import { setTimeout as sleep } from "node:timers/promises";
++
++import express from "express";
++
++const TEST_API_KEY = "11111111-2222-4333-8444-555555555555";
++const TEST_UA = "wizard-test-bot/1";
++const TEST_JWT_SECRET = "0123456789abcdef0123456789abcdef";
++
++let dir;
++let apiBase;
++let jwt;
++let APIKeys;
++let createStream;
++
++async function getFreePort() {
++    const probe = createServer();
++    probe.listen(0, "127.0.0.1");
++    await once(probe, "listening");
++    const { port } = probe.address();
++    probe.close();
++    await once(probe, "close");
++    return port;
++}
++
++async function postApi({ headers = {}, body = { url: "https://example.invalid/x" } }) {
++    const res = await fetch(`${apiBase}/`, {
++        method: "POST",
++        headers: {
++            Accept: "application/json",
++            "Content-Type": "application/json",
++            ...headers,
++        },
++        body: JSON.stringify(body),
++        signal: AbortSignal.timeout(10000),
++    });
++    return {
++        status: res.status,
++        headers: res.headers,
++        body: await res.json(),
++    };
++}
++
++before(async () => {
++    dir = await mkdtemp(join(tmpdir(), "cobalt-hardening-"));
++
++    const keysPath = join(dir, "keys.json");
++    await writeFile(keysPath, JSON.stringify({
++        [TEST_API_KEY]: {
++            name: "test-bot",
++            limit: 10,
++            ips: ["127.0.0.1", "172.30.0.1"],
++            userAgents: [TEST_UA],
++        },
++    }));
++
++    const fakeFfmpeg = join(dir, "ffmpeg");
++    await writeFile(fakeFfmpeg, `#!${process.execPath}
++const { writeSync } = require('node:fs');
++setTimeout(() => {
++    writeSync(3, 'mock-audio-stream');
++    process.exit(0);
++}, 300);
++`, { mode: 0o755 });
++
++    const port = await getFreePort();
++    apiBase = `http://127.0.0.1:${port}`;
++
++    process.env.API_URL = `${apiBase}/`;
++    process.env.API_PORT = String(port);
++    process.env.API_LISTEN_ADDRESS = "127.0.0.1";
++    process.env.TURNSTILE_SITEKEY = "test-sitekey";
++    process.env.TURNSTILE_SECRET = "test-secret";
++    process.env.JWT_SECRET = TEST_JWT_SECRET;
++    process.env.JWT_EXPIRY = "900";
++    process.env.RATELIMIT_WINDOW = "60";
++    process.env.RATELIMIT_MAX = "2";
++    process.env.GLOBAL_RATELIMIT_WINDOW = "60";
++    process.env.GLOBAL_RATELIMIT_MAX = "3";
++    process.env.MAX_CONCURRENT_TRANSCODES = "1";
++    process.env.API_KEY_URL = `file://${keysPath}`;
++    process.env.ACCESS_LOG = "1";
++    process.env.FFMPEG_BIN = fakeFfmpeg;
++
++    ({ default: jwt } = await import("../src/security/jwt.js"));
++    APIKeys = await import("../src/security/api-keys.js");
++    ({ createStream } = await import("../src/stream/manage.js"));
++    const { env } = await import("../src/config.js");
++    const { runAPI } = await import("../src/core/api.js");
++
++    await runAPI(express, express(), process.cwd(), false);
++
++    // Wait for server and API key file watcher to come up
++    for (let i = 0; i < 40; i++) {
++        try {
++            const res = await fetch(`${apiBase}/`);
++            if (res.ok && +env.tunnelPort !== port) break;
++        } catch {}
++        await sleep(25);
++    }
++    await sleep(50);
++});
++
++after(async () => {
++    if (dir) await rm(dir, { recursive: true, force: true });
++});
++
++test("JWT_EXPIRY parses as integer seconds and rejects legacy string exp tokens", () => {
++    const now = Math.floor(Date.now() / 1000);
++    const issued = jwt.generate("198.51.100.1");
++    assert.equal(issued.exp, 898);
++
++    const [, payloadB64] = issued.token.split(".");
++    const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString());
++    assert.equal(typeof payload.exp, "number");
++    assert.ok(payload.exp >= now + 895 && payload.exp <= now + 905, `unexpected exp: ${payload.exp}`);
++    assert.equal(jwt.verify(issued.token, "198.51.100.1"), true);
++
++    // Forge a token matching the pre-fix string-concatenated exp bug
++    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
++    const sub = createHmac("sha256", TEST_JWT_SECRET).update("198.51.100.1").digest("base64url").slice(0, 8);
++    const badPayload = Buffer.from(JSON.stringify({ jti: "legacy01", sub, exp: `${now}3600` })).toString("base64url");
++    const sig = createHmac("sha256", TEST_JWT_SECRET).update(`${header}.${badPayload}`).digest("base64url");
++    assert.equal(jwt.verify(`${header}.${badPayload}.${sig}`, "198.51.100.1"), false);
++});
++
++test("Turnstile session POST / enforces per-IP rate limit across multiple JWTs", async () => {
++    const clientIP = "198.51.100.10";
++    const token1 = jwt.generate(clientIP).token;
++    const token2 = jwt.generate(clientIP).token;
++    assert.notEqual(token1, token2);
++
++    const r1 = await postApi({
++        headers: { Authorization: `Bearer ${token1}`, "X-Forwarded-For": clientIP },
++    });
++    assert.equal(r1.status, 400);
++    assert.equal(r1.headers.get("ratelimit-remaining"), "1");
++
++    // Second JWT from same IP must share the same rate-limit bucket
++    const r2 = await postApi({
++        headers: { Authorization: `Bearer ${token2}`, "X-Forwarded-For": clientIP },
++    });
++    assert.equal(r2.status, 400);
++    assert.equal(r2.headers.get("ratelimit-remaining"), "0");
++
++    // Third request (even with first JWT) must be rate-limited
++    const r3 = await postApi({
++        headers: { Authorization: `Bearer ${token1}`, "X-Forwarded-For": clientIP },
++    });
++    assert.equal(r3.status, 429);
++    assert.equal(r3.body?.error?.code, "error.api.rate_exceeded");
++});
++
++test("global limiter caps traffic across distinct IPs while API keys remain exempt and match IPv4-mapped IPv6", async () => {
++    // Previous test consumed 2 of 3 global slots (the 3rd was stopped by per-IP limiter first).
++    const ip2 = "198.51.100.11";
++    const r1 = await postApi({
++        headers: { Authorization: `Bearer ${jwt.generate(ip2).token}`, "X-Forwarded-For": ip2 },
++    });
++    assert.equal(r1.status, 400);
++
++    // Distinct IP now hits the global ceiling (3/min)
++    const ip3 = "198.51.100.12";
++    const r2 = await postApi({
++        headers: { Authorization: `Bearer ${jwt.generate(ip3).token}`, "X-Forwarded-For": ip3 },
++    });
++    assert.equal(r2.status, 429);
++    assert.equal(r2.body?.error?.code, "error.api.rate_exceeded");
++
++    // Direct unit check for IPv4-mapped IPv6 matching IPv4 allowlist
++    const fakeReq = (ip) => ({
++        ip,
++        get(name) {
++            const lower = name.toLowerCase();
++            if (lower === "authorization") return `Api-Key ${TEST_API_KEY}`;
++            if (lower === "user-agent") return TEST_UA;
++            return undefined;
++        },
++    });
++    assert.equal(APIKeys.validateAuthorization(fakeReq("::ffff:172.30.0.1")).success, true);
++    assert.deepEqual(APIKeys.validateAuthorization(fakeReq("198.51.100.99")), {
++        success: false,
++        error: "ip_not_allowed",
++    });
++
++    // API key request bypasses global public cap and rejects disallowed IPs over HTTP
++    const okKey = await postApi({
++        headers: {
++            Authorization: `Api-Key ${TEST_API_KEY}`,
++            "User-Agent": TEST_UA,
++        },
++    });
++    assert.equal(okKey.status, 400);
++
++    const badIpKey = await postApi({
++        headers: {
++            Authorization: `Api-Key ${TEST_API_KEY}`,
++            "User-Agent": TEST_UA,
++            "X-Forwarded-For": "198.51.100.99",
++        },
++    });
++    assert.equal(badIpKey.status, 400);
++    assert.equal(badIpKey.body?.error?.code, "error.api.auth.key.ip_not_allowed");
++});
++
++test("MAX_CONCURRENT_TRANSCODES rejects excess concurrent FFmpeg tunnels and releases slots", async () => {
++    const makeAudioTunnel = () => createStream({
++        url: "http://127.0.0.1:1/unused.wav",
++        service: "soundcloud",
++        type: "audio",
++        filename: "clip.mp3",
++        audioFormat: "mp3",
++        audioBitrate: "128",
++    });
++
++    const firstPromise = fetch(makeAudioTunnel(), { signal: AbortSignal.timeout(10000) });
++    // Let the first request enter the transcode slot
++    await sleep(50);
++
++    const second = await fetch(makeAudioTunnel(), { signal: AbortSignal.timeout(10000) });
++    assert.equal(second.status, 503);
++
++    const first = await firstPromise;
++    assert.equal(first.status, 200);
++    assert.equal(await first.text(), "mock-audio-stream");
++
++    // Wait briefly for close/finish release and verify slot is available again
++    await sleep(50);
++    const third = await fetch(makeAudioTunnel(), { signal: AbortSignal.timeout(10000) });
++    assert.equal(third.status, 200);
++    assert.equal(await third.text(), "mock-audio-stream");
++});
+-- 
+2.54.0 (Apple Git-157)
+

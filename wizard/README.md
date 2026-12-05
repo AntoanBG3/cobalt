@@ -33,6 +33,7 @@ This branch (`wizard`) is not meant to be merged upstream.
 | [#1620](https://github.com/imputnet/cobalt/pull/1620) | Bound HLS probes to a one-byte range and weight the estimate by sampled duration. |
 | [#1621](https://github.com/imputnet/cobalt/pull/1621) | Stream FFmpeg output as soon as it is ready. An estimated size of `-1` indicates unknown length. |
 | [#1622](https://github.com/imputnet/cobalt/pull/1622) | Clean up subtitle inputs on completion and disconnect, including before dispatch. |
+| wizard (`0020`) | Fix session `Buffer` rate-limit key bug (key sessions per IP), parse `JWT_EXPIRY` as integer seconds (and reject string `exp`), normalize IPv4-mapped IPv6 in API key IP checks, and add optional `GLOBAL_RATELIMIT_*`, `GLOBAL_TUNNEL_RATELIMIT_*`, `MAX_CONCURRENT_TRANSCODES`, and `ACCESS_LOG=1` hardening. |
 
 ## Images
 
