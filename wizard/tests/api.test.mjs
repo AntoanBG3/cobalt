@@ -401,6 +401,7 @@ before(async () => {
         };
     };
 
+    process.env.RATELIMIT_MAX = "200";
     ({ env } = await import("./src/config.js"));
     ({ createStream, createInternalStream } = await import("./src/stream/manage.js"));
     ({ probeInternalTunnel } = await import("./src/stream/internal.js"));

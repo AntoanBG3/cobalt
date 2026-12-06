@@ -1,3 +1,14 @@
+diff --git a/api/src/processing/cookie/manager.js b/api/src/processing/cookie/manager.js
+--- a/api/src/processing/cookie/manager.js
++++ b/api/src/processing/cookie/manager.js
+@@ -14,6 +14,7 @@
+     'twitter',
+     'youtube',
+     'vimeo_bearer',
++    'tiktok',
+ ]);
+ 
+ const invalidCookies = {};
 diff --git a/api/src/processing/match.js b/api/src/processing/match.js
 --- a/api/src/processing/match.js
 +++ b/api/src/processing/match.js

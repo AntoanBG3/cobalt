@@ -124,6 +124,15 @@ diff --git a/api/src/processing/services/youtube.js b/api/src/processing/service
      const quality = o.quality === "max" ? 9000 : Number(o.quality);
  
      let useHLS = o.youtubeHLS;
+@@ -613,7 +634,7 @@
+         }
+ 
+         let cover = `https://i.ytimg.com/vi/${o.id}/maxresdefault.jpg`;
+-        const testMaxCover = await fetch(cover, { dispatcher: o.dispatcher })
++        const testMaxCover = await globalThis.fetch(cover, { dispatcher: o.dispatcher })
+             .then(r => r.status === 200)
+             .catch(() => {});
+ 
 diff --git a/api/src/stream/ffmpeg.js b/api/src/stream/ffmpeg.js
 --- a/api/src/stream/ffmpeg.js
 +++ b/api/src/stream/ffmpeg.js
