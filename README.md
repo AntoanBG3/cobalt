@@ -1,61 +1,179 @@
-<div align="center">
-    <br/>
-    <p>
-        <img src="web/static/favicon.png" title="cobalt" alt="cobalt logo" width="100" />
-    </p>
-    <p>
-        best way to save what you love
-        <br/>
-        <a href="https://cobalt.tools">
-            cobalt.tools
-        </a>
-    </p>
-    <p>
-        <a href="https://discord.gg/pQPt8HBUPu">
-            💬 community discord server
-        </a>
-        <br/>
-        <a href="https://x.com/justusecobalt">
-            🐦 twitter
-        </a>
-        <a href="https://bsky.app/profile/cobalt.tools">
-            🦋 bluesky
-        </a>
-    </p>
-    <br/>
-</div>
+# cobalt (wizard fork)
 
-cobalt is a media downloader that doesn't piss you off. it's friendly, efficient, and doesn't have ads, trackers, paywalls or other nonsense.
+Self-hosted media downloader API and lightweight Windows 98 web client, built weekly on top of upstream `imputnet/cobalt` with 30 tested bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
 
-paste the link, get the file, move on. that simple, just how it should be.
+[![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-### cobalt monorepo
-this monorepo includes source code for api, frontend, and related packages:
-- [api tree & readme](/api/)
-- [web tree & readme](/web/)
-- [packages tree](/packages/)
+This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). Rather than diverging from upstream history, the `wizard` branch stores a clean patch stack in `wizard/patches/`. Every push and weekly CI run checks out fresh upstream `imputnet/cobalt:main`, applies all patches, runs 50+ offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
 
-it also includes documentation in the [docs tree](/docs/):
-- [how to run a cobalt instance](/docs/run-an-instance.md)
-- [how to protect a cobalt instance](/docs/protect-an-instance.md)
-- [cobalt api instance environment variables](/docs/api-env-variables.md)
-- [cobalt api documentation](/docs/api.md)
+## Quickstart
 
-### ethics
-cobalt is a tool that makes downloading public content easier. it takes **zero liability**.
-the end user is responsible for what they download, how they use and distribute that content.
-cobalt never caches any content, it [works like a fancy proxy](/api/src/stream/).
+### Docker Compose
 
-cobalt is in no way a piracy tool and cannot be used as such.
-it can only download free & publicly accessible content.
-same content can be downloaded via dev tools of any modern web browser.
+Run the patched API and lightweight Windows 98 page together:
 
-### contributing
-if you're considering contributing to cobalt, first of all, thank you! check the [contribution guidelines here](/CONTRIBUTING.md) before getting started, they'll help you do your best right away.
+```yaml
+services:
+  cobalt-api:
+    image: ghcr.io/antoanbg3/cobalt-api:wizard
+    container_name: cobalt-api
+    init: true
+    read_only: true
+    restart: unless-stopped
+    environment:
+      API_URL: https://dl-api.example.com/
+      CORS_WILDCARD: "0"
+      CORS_URL: https://dl.example.com
+      TURNSTILE_SITEKEY: ${TURNSTILE_SITEKEY}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRY: "900"
+      RATELIMIT_WINDOW: "60"
+      RATELIMIT_MAX: "8"
+      SESSION_RATELIMIT_WINDOW: "60"
+      SESSION_RATELIMIT_MAX: "4"
+      TUNNEL_RATELIMIT_WINDOW: "60"
+      TUNNEL_RATELIMIT_MAX: "30"
+      GLOBAL_RATELIMIT_WINDOW: "60"
+      GLOBAL_RATELIMIT_MAX: "20"
+      GLOBAL_TUNNEL_RATELIMIT_WINDOW: "60"
+      GLOBAL_TUNNEL_RATELIMIT_MAX: "60"
+      MAX_CONCURRENT_TRANSCODES: "4"
+      ACCESS_LOG: "1"
+    ports:
+      - "127.0.0.1:9000:9000"
 
-### thank you
-cobalt is sponsored by [royalehosting.net](https://royalehosting.net/?partner=cobalt). a part of our infrastructure is hosted on their network. we really appreciate their kindness and support!
+  cobalt-page:
+    image: ghcr.io/antoanbg3/cobalt-page:wizard
+    container_name: cobalt-page
+    restart: unless-stopped
+    environment:
+      API_URL: https://dl-api.example.com/
+    depends_on:
+      - cobalt-api
+    ports:
+      - "127.0.0.1:8080:80"
+```
 
-### licenses
-for relevant licensing information, see the [api](api/README.md) and [web](web/README.md) READMEs.
-unless specified otherwise, the remainder of this repository is licensed under [AGPL-3.0](LICENSE).
+```bash
+docker compose up -d
+```
+
+For local-only testing without Cloudflare Turnstile, omit `TURNSTILE_SITEKEY`, `TURNSTILE_SECRET`, and `JWT_SECRET`, and set `CORS_WILDCARD: "1"`.
+
+## What This Fork Adds
+
+### Extractor Fixes and Additional Sources
+
+- **Reddit**: Stops sending an invalid `Authorization: undefined` header when unauthenticated, forwards `dispatcher` to `fetch`, unwraps crossposts, adds `DASH_AUDIO_64.mp4` audio fallback, and supports single images and multi-image galleries (`picker`).
+- **Instagram**: Falls back to web/GraphQL endpoints when the mobile API rejects cookie sessions, resolves business-account story IDs from profile HTML when `web_profile_info` fails, selects maximum-resolution photo candidates (`width * height`), and supports Highlights (`/stories/highlights/:id`).
+- **Threads**: Supports `threads.com` and `threads.net` videos, photos, GIFs, and carousels.
+- **TikTok**: Supports `tt.site` short links, allowlists `"tiktok"` in `cookies.json` for age-restricted posts on self-hosted instances, and selects the highest-bitrate matching stream.
+- **Twitch**: Adds Twitch VOD and Highlight (`/videos/:id`) HLS extraction (respecting `DURATION_LIMIT`) and parameterizes GraphQL clip queries.
+- **YouTube**: Adds YouTube Clips (`/clip/:clipId`), standalone transcripts (`txt`/`srt`), thumbnail downloads, and opt-in `CUSTOM_INNERTUBE_CLIENT=VISIONOS`.
+- **Vimeo**: Falls back to `player.vimeo.com/video/:id/config`, selects HLS CDN hosts dynamically, and guards empty stream arrays.
+- **Pinterest**: Ranks `/originals/` URLs ahead of lower-resolution thumbnails and guards null responses.
+- **Dailymotion**: Rejects audio-only requests on silent video-only HLS streams instead of returning 0-byte files.
+- **Facebook, Tumblr, Bluesky, SoundCloud, Loom**: Supports Facebook photo permalinks and null-quality link handling, Tumblr carousels via `picker`, silent Bluesky videos, AAC-only SoundCloud tracks streamed as M4A, and Loom audio downloads.
+
+### Audio Formats, Modes, and Trimming
+
+- **Lossless Opus remuxing**: `audioFormat: "opus"` on YouTube remuxes native WebM Opus (such as itag 251) into an Ogg Opus container (`-c:a copy -f opus`) without re-encoding or serving raw `.webm` files.
+- **Native M4A and lossless FLAC**: Adds `audioFormat: "m4a"` (copying native AAC without re-encoding on YouTube) and `audioFormat: "flac"` (lossless FLAC output).
+- **YouTube transcripts and thumbnails**: Adds `downloadMode: "captions"` (`captionFormat: "txt" | "srt"`, optional `captionLanguage`) and `downloadMode: "thumbnail"` (highest-resolution available thumbnail).
+- **Universal timestamp trimming**: Accepts optional `clipStart` and `clipEnd` (seconds, `0`–`86400`) on `POST /` to trim audio or video server-side with FFmpeg.
+
+### Security Hardening and Streaming Reliability
+
+- **Rate-limit and auth fixes**: Stringifies session rate-limit `Buffer` keys so each IP gets its own counter in the in-memory store, parses `JWT_EXPIRY` strictly as integer seconds (rejecting string `exp`), and normalizes IPv4-mapped IPv6 addresses (`::ffff:x.x.x.x`) in API-key IP allowlists.
+- **Global capacity protection**: Adds optional global API and tunnel rate limits (`GLOBAL_RATELIMIT_*`, `GLOBAL_TUNNEL_RATELIMIT_*`), a server-wide FFmpeg concurrency limit (`MAX_CONCURRENT_TRANSCODES`, returning `503`), and privacy-preserving HMAC-hashed IP access logs (`ACCESS_LOG=1`).
+- **Faster, safer tunnels**: Bounds HLS size probes to 1-byte ranges, starts FFmpeg output streaming before slow probes finish, reports empty media tunnels as errors, and cleans up subtitle tunnel handles on completion or disconnect.
+
+### Lightweight Win98 Web Client (`cobalt-page`)
+
+`ghcr.io/antoanbg3/cobalt-page:wizard` serves a static [98.css](https://github.com/jdan/98.css) downloader page on Nginx as a lightweight alternative to the Svelte frontend. At container startup, `40-wizard-config.sh` writes `API_URL` into `config.js` and generates a strict `Content-Security-Policy` header locked to that API origin and Cloudflare Turnstile.
+
+## API Extensions
+
+This fork extends the standard cobalt `POST /` schema (documented in [docs/api.md](docs/api.md)) with the following options:
+
+| Field | Values / Type | Default | Description |
+|---|---|---|---|
+| `audioFormat` | `best \| mp3 \| ogg \| wav \| opus \| m4a \| flac` | `"mp3"` | Adds native `m4a` and lossless `flac` (plus lossless WebM->Ogg `opus` remux on YouTube) |
+| `downloadMode` | `auto \| audio \| mute \| captions \| thumbnail` | `"auto"` | Adds YouTube transcript (`captions`) and thumbnail (`thumbnail`) modes |
+| `captionFormat` | `txt \| srt` | `"txt"` | Output format when `downloadMode` is `"captions"` |
+| `captionLanguage` | ISO 639-1 string | auto | Preferred YouTube caption track language |
+| `clipStart` | `number` (`0`–`86400`) | — | Start timestamp in seconds for FFmpeg trimming |
+| `clipEnd` | `number` (`0`–`86400`) | — | End timestamp in seconds (`clipEnd > clipStart`) |
+
+### Examples
+
+Download a trimmed 30-second FLAC clip from YouTube:
+
+```bash
+curl -X POST https://dl-api.example.com/ \
+  -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "downloadMode": "audio",
+    "audioFormat": "flac",
+    "clipStart": 42,
+    "clipEnd": 72
+  }'
+```
+
+Download an SRT transcript or the highest-resolution YouTube thumbnail:
+
+```bash
+# Transcript (.srt)
+curl -X POST https://dl-api.example.com/ \
+  -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "downloadMode": "captions",
+    "captionFormat": "srt",
+    "captionLanguage": "en"
+  }'
+
+# Thumbnail (.jpg)
+curl -X POST https://dl-api.example.com/ \
+  -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "downloadMode": "thumbnail"
+  }'
+```
+
+## Additional Environment Variables
+
+In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-variables.md), the `wizard` API image supports:
+
+| Variable | Default | Description |
+|---|---|---|
+| `GLOBAL_RATELIMIT_WINDOW` | `60` | Global `POST /` rate-limit window in seconds |
+| `GLOBAL_RATELIMIT_MAX` | `0` (disabled) | Max total non-API-key `POST /` requests across all IPs per window |
+| `GLOBAL_TUNNEL_RATELIMIT_WINDOW` | `60` | Global `GET /tunnel` rate-limit window in seconds |
+| `GLOBAL_TUNNEL_RATELIMIT_MAX` | `0` (disabled) | Max total `GET /tunnel` requests across all IPs per window |
+| `MAX_CONCURRENT_TRANSCODES` | `0` (unlimited) | Max simultaneous FFmpeg merge/remux/audio/gif tunnels (`503` when full) |
+| `ACCESS_LOG` | `0` | Set to `1` for structured access logs with HMAC-hashed client IP tags |
+
+## Documentation
+
+- [wizard/README.md](wizard/README.md) — Full 30-patch index, local patch application, offline/Playwright tests, and rollback guide
+- [docs/api.md](docs/api.md) — Core cobalt HTTP API specification
+- [docs/api-env-variables.md](docs/api-env-variables.md) — Upstream API environment variables
+- [docs/run-an-instance.md](docs/run-an-instance.md) — Upstream self-hosting guide
+- [docs/protect-an-instance.md](docs/protect-an-instance.md) — Protecting an instance with Turnstile and API keys
+
+## Ethics
+
+cobalt makes saving publicly accessible media convenient and takes zero liability for what users download or redistribute. It does not cache downloaded media and works only with free, publicly accessible content.
+
+## License
+
+cobalt API and repository code are licensed under [AGPL-3.0](LICENSE) — every API modification in this fork is published in source form under [wizard/patches/](wizard/patches/).
+The `98.css` stylesheet bundled in `cobalt-page` is licensed under the MIT License.

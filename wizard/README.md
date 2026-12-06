@@ -1,112 +1,104 @@
-# wizard
+# wizard patch stack and images
 
-Home-server additions on top of [imputnet/cobalt](https://github.com/imputnet/cobalt).
-This branch (`wizard`) is not meant to be merged upstream.
+Architecture, patch inventory, local test commands, and release workflow for the `wizard` branch of [AntoanBG3/cobalt](https://github.com/AntoanBG3/cobalt).
 
-## What's here
+## Layout
 
-- `patches/` — fixes applied on top of upstream `main` when the API image is built.
-  A patch that upstream has already merged is skipped automatically; one that no
-  longer applies fails the build so it can be updated or dropped.
-  Run `bash wizard/apply-patches.sh /path/to/upstream` to reproduce the build step.
-  The diffs in `upstream-backports/` let the script recognize upstream changes
-  already carried by the full patch stack.
-- `page/` — a small Win98-style page that talks to a cobalt API (Turnstile sessions,
-  tunnels, pickers). Styled with [98.css](https://github.com/jdan/98.css) (MIT).
-  It replaces the stock cobalt web app, so no cobalt branding is used.
-- `page.Dockerfile`, `nginx.conf.template`, `40-wizard-config.sh` — the page image.
-  Set `API_URL` at runtime; it is written into `config.js` and the CSP on start.
+- `patches/` — 30 ordered unified diffs (`0001`–`0030`) applied on top of fresh upstream `imputnet/cobalt:main` during each build. Patches already merged upstream are skipped automatically; patches that conflict fail CI so they can be refreshed or dropped.
+- `apply-patches.sh` — Applies `patches/*.patch` onto a checkout of upstream `imputnet/cobalt` (`bash wizard/apply-patches.sh /path/to/upstream`).
+- `upstream-backports/` — Reference diffs used by `apply-patches.sh` to detect when upstream has already absorbed changes carried by the stack.
+- `page/` — Lightweight Windows 98 web client styled with [98.css](https://github.com/jdan/98.css) (MIT) that talks directly to a cobalt API instance (Turnstile sessions, tunnels, pickers, direct-download toggle, and YouTube transcripts).
+- `page.Dockerfile`, `nginx.conf.template`, `40-wizard-config.sh` — Nginx container packaging `page/`, content-hashing `app.js` and `style.css` at build time, and generating `config.js` plus a strict CSP from `API_URL` at container startup.
+- `tests/` — Offline API and real-FFmpeg fixture suite (`api.test.mjs`) plus Chromium/WebKit Playwright smoke tests (`page.test.cjs`).
 
-## Download changes carried by wizard
+## Patch Inventory
 
-| Upstream PR | What this fork carries |
+| Patch | Summary |
 |---|---|
-| [#1611](https://github.com/imputnet/cobalt/pull/1611) | Fix rewritten HLS response headers and let downloads proceed if the optional size probe fails. |
-| [#1608](https://github.com/imputnet/cobalt/pull/1608) | Download AAC-only SoundCloud tracks and stream M4A files. |
-| [#1581](https://github.com/imputnet/cobalt/pull/1581) | Report empty media tunnels as errors and add the optional VISIONOS client. The default YouTube client is unchanged. Test on the deployment network before setting `CUSTOM_INNERTUBE_CLIENT=VISIONOS`. |
-| [#1610](https://github.com/imputnet/cobalt/pull/1610) | Support Facebook photo links and Tumblr carousels. The page asks for Tumblr items as download attachments. |
-| [#1590](https://github.com/imputnet/cobalt/pull/1590) | Download existing YouTube captions as TXT or SRT. Select **YouTube transcript** on the page. API clients can send `downloadMode: "captions"`, `captionFormat` (`txt` or `srt`), and an optional `captionLanguage`. |
-| [#1533](https://github.com/imputnet/cobalt/pull/1533) | Ignore a missing (`null`) Facebook HD or SD link instead of matching another video's link further down the page. |
-| [#1546](https://github.com/imputnet/cobalt/pull/1546) | Download Bluesky videos that have no audio track (the ffmpeg audio map is optional). The playlist header part is already in 0002. |
-| [#1558](https://github.com/imputnet/cobalt/pull/1558) | Support Threads posts (`threads.com` and `threads.net`): videos, photos, GIFs and carousels. |
-| [#1619](https://github.com/imputnet/cobalt/pull/1619) | Try the Instagram web fallback for publicly resolved posts and continue when the response contains only a video cover. |
-| [#1620](https://github.com/imputnet/cobalt/pull/1620) | Bound HLS probes to a one-byte range and weight the estimate by sampled duration. |
-| [#1621](https://github.com/imputnet/cobalt/pull/1621) | Stream FFmpeg output as soon as it is ready. An estimated size of `-1` indicates unknown length. |
-| [#1622](https://github.com/imputnet/cobalt/pull/1622) | Clean up subtitle inputs on completion and disconnect, including before dispatch. |
-| wizard (`0020`) | Fix session `Buffer` rate-limit key bug (key sessions per IP), parse `JWT_EXPIRY` as integer seconds (and reject string `exp`), normalize IPv4-mapped IPv6 in API key IP checks, and add optional `GLOBAL_RATELIMIT_*`, `GLOBAL_TUNNEL_RATELIMIT_*`, `MAX_CONCURRENT_TRANSCODES`, and `ACCESS_LOG=1` hardening. |
-| wizard (`0021`) | Fix Reddit sending `Authorization: undefined` on unauthenticated requests, pass `dispatcher`, unwrap crossposts, add `DASH_AUDIO_64.mp4` fallback, and support single images and galleries (`picker`). |
-| wizard (`0022`) | Fix Instagram business-account story ID lookup via HTML fallback, guard missing story items, pick maximum-resolution image candidates, and add Highlights (`/stories/highlights/:id`) support. |
-| wizard (`0023`) | Fix Vimeo empty-array / missing-subtitle crashes, select HLS CDN dynamically, and fall back to `player.vimeo.com/video/:id/config` progressive/HLS streams. |
-| wizard (`0024`) | Fix Pinterest undefined-ID/HTML/image crashes and rank `/originals/` above lower-resolution thumbnails. |
-| wizard (`0025`) | Support TikTok `tt.site` short links, send configured `tiktok` cookies, and pick the highest-bitrate matching stream. |
-| wizard (`0026`) | Reject Dailymotion audio-only downloads for video-only silent HLS streams instead of returning 0-byte files, and guard OAuth/variant crashes. |
-| wizard (`0027`) | Losslessly remux YouTube WebM Opus into Ogg Opus (fixing `.webm` downloads), guard `-vbr off` when copying Opus, add `m4a` audio format, and add `downloadMode: "thumbnail"` for YouTube. |
-| wizard (`0028`) | Enable Loom audio downloads and add lossless `flac` audio format. |
-| wizard (`0029`) | Add Twitch VOD & Highlight (`/videos/:id`) HLS downloads and parameterize Twitch GraphQL clip queries. |
-| wizard (`0030`) | Add YouTube Clips (`/clip/:clipId`) and universal `clipStart`/`clipEnd` FFmpeg timestamp trimming. |
+| `0001-instagram-cookie-web-api-fallback.patch` | Fall back to the Instagram web API when the mobile API rejects a cookie session. |
+| `0002-hls-stream-fixes.patch` | Fix rewritten HLS response headers and allow downloads to proceed if the optional size probe fails (adapted from upstream `#1611`). |
+| `0003-soundcloud-aac.patch` | Support AAC-only SoundCloud tracks and streamed M4A output (adapted from upstream `#1608`). |
+| `0004-media-tunnel-errors.patch` | Report empty media tunnels as errors and add opt-in `CUSTOM_INNERTUBE_CLIENT=VISIONOS` (adapted from upstream `#1581`). |
+| `0005-facebook-photo-links.patch` | Support Facebook photo permalinks (adapted from upstream `#1610`). |
+| `0006-tumblr-media-picker.patch` | Return all Tumblr carousel media items through `picker` (adapted from upstream `#1610`). |
+| `0007-youtube-transcripts.patch` | Support standalone YouTube transcripts (`downloadMode: "captions"`, `captionFormat: "txt" \| "srt"`, optional `captionLanguage`; adapted from upstream `#1590`). |
+| `0008-facebook-null-quality-links.patch` | Ignore `null` Facebook HD/SD links instead of matching a different video further down the page (adapted from upstream `#1533`). |
+| `0009-bluesky-video-without-audio.patch` | Make the FFmpeg audio stream map optional so silent Bluesky videos download cleanly (adapted from upstream `#1546`). |
+| `0010-threads.patch` | Add Threads (`threads.com` and `threads.net`) support for videos, photos, GIFs, and carousels (adapted from upstream `#1558`). |
+| `0011-proxy-download-errors.patch` | Propagate upstream proxy/tunnel errors cleanly instead of silently failing downloads. |
+| `0012-api-healthcheck.patch` | Add a Docker HTTP health check to the API image. |
+| `0013-caption-download-mime.patch` | Set explicit MIME types and download headers for caption transcript responses. |
+| `0014-instagram-graphql-fallback.patch` | Try the Instagram web/GraphQL fallback for publicly resolved posts and continue when a response contains only a video cover. |
+| `0015-bounded-hls-size-probes.patch` | Bound HLS size probes to 1-byte range requests and weight estimates by sampled duration. |
+| `0016-start-ffmpeg-before-size-probe.patch` | Stream FFmpeg output immediately instead of blocking on slow size probes (`-1` marks unknown estimated length). |
+| `0017-release-subtitle-tunnels.patch` | Release subtitle tunnel resources on completion and client disconnect, including before dispatch. |
+| `0018-download-correctness.patch` | Fix audio/remux container handling, `mp4a` typo, and download edge cases across services. |
+| `0019-pr-review-fixes.patch` | Guard edge cases in Instagram, HLS, and stream handlers uncovered during review. |
+| `0020-rate-limit-hardening.patch` | Stringify session rate-limit `Buffer` keys per IP, parse `JWT_EXPIRY` as integer seconds (rejecting string `exp`), normalize IPv4-mapped IPv6 in API-key allowlists, and add `GLOBAL_RATELIMIT_*`, `GLOBAL_TUNNEL_RATELIMIT_*`, `MAX_CONCURRENT_TRANSCODES`, and `ACCESS_LOG=1`. |
+| `0021-reddit-fixes-and-media.patch` | Omit `Authorization: undefined` on unauthenticated Reddit requests, forward `dispatcher`, unwrap crossposts, add `DASH_AUDIO_64.mp4` fallback, and support single images and galleries (`picker`). |
+| `0022-instagram-stories-highlights-hires.patch` | Add HTML profile fallback for Instagram business-account story IDs, guard missing story items, pick highest-resolution photo candidates, and support Highlights (`/stories/highlights/:id`). |
+| `0023-vimeo-fallback-and-fixes.patch` | Guard empty Vimeo stream/subtitle arrays, select HLS CDN keys dynamically, and fall back to `player.vimeo.com/video/:id/config`. |
+| `0024-pinterest-originals-and-guards.patch` | Guard undefined Pinterest IDs/HTML/images and rank `/originals/` URLs ahead of lower-resolution thumbnails. |
+| `0025-tiktok-ttsite-cookies-bitrate.patch` | Support `tt.site` short links, allowlist `"tiktok"` cookies in `cookie/manager.js`, and pick the highest-bitrate stream for the requested codec. |
+| `0026-dailymotion-audio-and-guards.patch` | Reject video-only silent Dailymotion HLS streams in audio mode (preventing 0-byte downloads) and guard OAuth/variant crashes. |
+| `0027-youtube-opus-m4a-thumbnail.patch` | Losslessly remux YouTube WebM Opus into Ogg Opus (`-c:a copy -f opus`), guard `-vbr off` when copying Opus, add native `m4a` audio format, and add `downloadMode: "thumbnail"` for YouTube. |
+| `0028-loom-audio-and-flac.patch` | Enable Loom audio extraction (removing `"loom"` from `audioIgnore`) and add lossless `flac` audio output. |
+| `0029-twitch-vods-and-gql-fix.patch` | Support Twitch VODs and Highlights (`/videos/:id`) via HLS (respecting `DURATION_LIMIT`) and parameterize Twitch GraphQL clip queries. |
+| `0030-youtube-clips-and-timestamp-trimming.patch` | Add YouTube Clips (`/clip/:clipId`) and universal `clipStart`/`clipEnd` FFmpeg timestamp trimming. |
 
-## Images
+## Images and CI
 
-`.github/workflows/wizard.yml` builds on every push to `wizard/**`, weekly on Monday,
-and on demand:
+`.github/workflows/wizard.yml` runs on pushes touching `wizard/**` or the workflow file, weekly on Monday, and on manual `workflow_dispatch`:
 
-| image | contents |
-|---|---|
-| `ghcr.io/antoanbg3/cobalt-api:wizard` | upstream `main` + `patches/` |
-| `ghcr.io/antoanbg3/cobalt-page:wizard` | `page/` on nginx |
+| Image | Contents | Tags |
+|---|---|---|
+| `ghcr.io/antoanbg3/cobalt-api` | Upstream `imputnet/cobalt:main` + `wizard/patches/` | `wizard`, `<version>-<upstream-sha>-<fork-sha>` |
+| `ghcr.io/antoanbg3/cobalt-page` | `wizard/page/` on `nginx:1.29-alpine` | `wizard`, `<fork-sha>` |
 
-The page uses wizard for downloads by default. The direct-download checkbox lets
-cobalt return a provider link when possible. Files that require server processing
-still use a tunnel. Audio mode defaults to **Best available** and also offers MP3.
-Nginx omits successful local page health checks from the access log.
+Both images are built and tested before either is pushed, and both include Docker `HEALTHCHECK` definitions. Nginx omits successful local health checks (`User-Agent: wizard-healthcheck`) from the access log.
 
-The workflow tests both images before publishing either. Releases have a versioned
-tag (`<version>-<upstream sha>-<fork sha>` for the API, the commit SHA for the page)
-as well as the moving `wizard` tag. Both images include an HTTP health check.
+### Rollback
 
-For a rollback, set the two Compose image tags to the last working pair from an
-earlier workflow run, then run `docker compose pull && docker compose up -d`
-in the stack directory.
+Pin both services in `docker-compose.yml` to the last known-good versioned tag pair from an earlier [workflow run](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml), then run:
 
-To test a local API image after applying `patches/`, run the fixture and caption
-tests from the fork root. They don't contact media providers:
+```bash
+docker compose pull && docker compose up -d
+```
 
-```sh
+## Local Verification
+
+Apply patches against a fresh upstream checkout:
+
+```bash
+git clone --depth 1 https://github.com/imputnet/cobalt.git /tmp/cobalt-upstream
+bash wizard/apply-patches.sh /tmp/cobalt-upstream
+```
+
+Run the offline API and FFmpeg fixture tests inside a locally built API image (`--network none` verifies zero external provider calls):
+
+```bash
+docker build -t cobalt-api:local /tmp/cobalt-upstream
 docker run --rm --platform linux/amd64 --network none \
   -e API_URL=http://127.0.0.1:9900/ -e API_PORT=9900 \
   -v "$PWD/wizard/tests/api.test.mjs:/app/fixture.test.mjs:ro" \
-  cobalt-wizard-review-api:local \
+  cobalt-api:local \
   sh -c 'node --test --test-force-exit fixture.test.mjs src/processing/helpers/tests/captions.test.js test/*.test.js'
 ```
 
-The page smoke tests serve local API fixtures and mock Turnstile. To run them
-against a local page image, start it with
-`docker run --rm -p 127.0.0.1:9910:80 -e API_URL=http://127.0.0.1:9911 <page-image>`.
-With Playwright and Chromium installed, run `node --test wizard/tests/page.test.cjs`
-from the fork root. If Playwright is installed outside the fork, set `NODE_PATH`
-to its `node_modules` directory. Set `WIZARD_WEBKIT=1` to use WebKit.
+Run the Playwright smoke tests against a locally built page image:
 
-## Compose sketch
+```bash
+docker build -f wizard/page.Dockerfile -t cobalt-page:local .
+docker run --rm -d --name cobalt-page-test -p 127.0.0.1:9910:80 \
+  -e API_URL=http://127.0.0.1:9911 cobalt-page:local
 
-```yaml
-services:
-  cobalt-api:
-    image: ghcr.io/antoanbg3/cobalt-api:wizard
-    init: true
-    read_only: true
-    environment:
-      API_URL: https://dl-api.example.com/
-      CORS_WILDCARD: "0"
-      CORS_URL: https://dl.example.com
-      TURNSTILE_SITEKEY: ${TURNSTILE_SITEKEY}
-      TURNSTILE_SECRET: ${TURNSTILE_SECRET}
-      JWT_SECRET: ${JWT_SECRET}
-  cobalt-page:
-    image: ghcr.io/antoanbg3/cobalt-page:wizard
-    environment:
-      API_URL: https://dl-api.example.com/
+node --test wizard/tests/page.test.cjs
+WIZARD_WEBKIT=1 node --test wizard/tests/page.test.cjs
+docker rm -f cobalt-page-test
 ```
+
+If `playwright-core` is installed outside this repository, point `NODE_PATH` at its `node_modules` directory.
 
 ## License
 
-cobalt's API is AGPL-3.0; changes to it live in `patches/` in this public repo.
+cobalt API modifications live in [patches/](patches/) under [AGPL-3.0](../LICENSE). `98.css` is MIT-licensed.
