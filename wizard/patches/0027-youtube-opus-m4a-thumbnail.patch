@@ -1,0 +1,138 @@
+diff --git a/api/src/processing/match-action.js b/api/src/processing/match-action.js
+--- a/api/src/processing/match-action.js
++++ b/api/src/processing/match-action.js
+@@ -238,7 +238,9 @@
+                     audioFormat = serviceBestAudio;
+                     processType = "proxy";
+ 
+-                    if (host === "soundcloud") {
++                    // SoundCloud HLS AAC and YouTube WebM-wrapped Opus must be remuxed
++                    // into their target container (.m4a / .opus) instead of raw proxying.
++                    if (host === "soundcloud" || (host === "youtube" && serviceBestAudio === "opus")) {
+                         processType = "audio";
+                         copy = true;
+                     }
+@@ -246,6 +248,13 @@
+                     audioFormat = "m4a";
+                     copy = true;
+                 }
++            } else if (
++                host === "youtube"
++                && !r.isHLS
++                && ((audioFormat === "opus" && r.bestAudio === "opus")
++                    || (audioFormat === "m4a" && r.bestAudio === "m4a"))
++            ) {
++                copy = true;
+             }
+ 
+             if (r.isHLS || host === "vimeo") {
+diff --git a/api/src/processing/match.js b/api/src/processing/match.js
+--- a/api/src/processing/match.js
++++ b/api/src/processing/match.js
+@@ -51,7 +51,8 @@
+         let r,
+             isAudioOnly = params.downloadMode === "audio",
+             isAudioMuted = params.downloadMode === "mute",
+-            isCaptionOnly = params.downloadMode === "captions";
++            isCaptionOnly = params.downloadMode === "captions",
++            isThumbnailOnly = params.downloadMode === "thumbnail";
+ 
+         if (!testers[host]) {
+             return createResponse("error", {
+@@ -73,6 +74,15 @@
+             });
+         }
+ 
++        if (isThumbnailOnly && host !== "youtube") {
++            return createResponse("error", {
++                code: "error.api.link.unsupported",
++                context: {
++                    service: friendlyServiceName(host),
++                }
++            });
++        }
++
+         // youtubeHLS will be fully removed in the future
+         let youtubeHLS = params.youtubeHLS;
+         const hlsEnv = env.enableDeprecatedYoutubeHls;
+@@ -126,6 +136,8 @@
+                     container: params.youtubeVideoContainer,
+                     isAudioOnly,
+                     isAudioMuted,
++                    isThumbnailOnly,
++                    audioFormat: params.audioFormat,
+                     dubLang: params.youtubeDubLang,
+                     youtubeHLS,
+                     subtitleLang,
+@@ -134,9 +146,9 @@
+                     captionFormat: params.captionFormat,
+                 }
+ 
+-                if (!isCaptionOnly && (url.hostname === "music.youtube.com" || isAudioOnly)) {
++                if (!isCaptionOnly && !isThumbnailOnly && (url.hostname === "music.youtube.com" || isAudioOnly)) {
+                     fetchInfo.quality = "1080";
+-                    fetchInfo.codec = "vp9";
++                    fetchInfo.codec = params.audioFormat === "m4a" ? "h264" : "vp9";
+                     fetchInfo.isAudioOnly = true;
+                     fetchInfo.isAudioMuted = false;
+ 
+diff --git a/api/src/processing/schema.js b/api/src/processing/schema.js
+--- a/api/src/processing/schema.js
++++ b/api/src/processing/schema.js
+@@ -11,11 +11,11 @@
+     ).default("128"),
+ 
+     audioFormat: z.enum(
+-        ["best", "mp3", "ogg", "wav", "opus"]
++        ["best", "mp3", "ogg", "wav", "opus", "m4a"]
+     ).default("mp3"),
+ 
+     downloadMode: z.enum(
+-        ["auto", "audio", "mute", "captions"]
++        ["auto", "audio", "mute", "captions", "thumbnail"]
+     ).default("auto"),
+ 
+     captionFormat: z.enum(
+diff --git a/api/src/processing/services/youtube.js b/api/src/processing/services/youtube.js
+--- a/api/src/processing/services/youtube.js
++++ b/api/src/processing/services/youtube.js
+@@ -206,6 +206,27 @@
+ }
+ 
+ export default async function (o) {
++    if (o.isThumbnailOnly) {
++        const candidates = [
++            `https://i.ytimg.com/vi/${o.id}/maxresdefault.jpg`,
++            `https://i.ytimg.com/vi/${o.id}/sddefault.jpg`,
++            `https://i.ytimg.com/vi/${o.id}/hqdefault.jpg`,
++        ];
++        for (const candidate of candidates) {
++            const ok = await globalThis.fetch(candidate, { method: "HEAD", dispatcher: o.dispatcher })
++                .then(r => r.status === 200)
++                .catch(() => false);
++            if (ok) {
++                return {
++                    urls: candidate,
++                    isPhoto: true,
++                    filename: `youtube_${o.id}_thumbnail.jpg`,
++                };
++            }
++        }
++        return { error: "fetch.empty" };
++    }
++
+     const quality = o.quality === "max" ? 9000 : Number(o.quality);
+ 
+     let useHLS = o.youtubeHLS;
+diff --git a/api/src/stream/ffmpeg.js b/api/src/stream/ffmpeg.js
+--- a/api/src/stream/ffmpeg.js
++++ b/api/src/stream/ffmpeg.js
+@@ -189,7 +189,7 @@
+         args.push('-ar', '12000');
+     }
+ 
+-    if (streamInfo.audioFormat === 'opus') {
++    if (streamInfo.audioFormat === 'opus' && !streamInfo.audioCopy) {
+         args.push('-vbr', 'off');
+     }
+ 

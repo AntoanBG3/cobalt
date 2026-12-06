@@ -34,6 +34,16 @@ This branch (`wizard`) is not meant to be merged upstream.
 | [#1621](https://github.com/imputnet/cobalt/pull/1621) | Stream FFmpeg output as soon as it is ready. An estimated size of `-1` indicates unknown length. |
 | [#1622](https://github.com/imputnet/cobalt/pull/1622) | Clean up subtitle inputs on completion and disconnect, including before dispatch. |
 | wizard (`0020`) | Fix session `Buffer` rate-limit key bug (key sessions per IP), parse `JWT_EXPIRY` as integer seconds (and reject string `exp`), normalize IPv4-mapped IPv6 in API key IP checks, and add optional `GLOBAL_RATELIMIT_*`, `GLOBAL_TUNNEL_RATELIMIT_*`, `MAX_CONCURRENT_TRANSCODES`, and `ACCESS_LOG=1` hardening. |
+| wizard (`0021`) | Fix Reddit sending `Authorization: undefined` on unauthenticated requests, pass `dispatcher`, unwrap crossposts, add `DASH_AUDIO_64.mp4` fallback, and support single images and galleries (`picker`). |
+| wizard (`0022`) | Fix Instagram business-account story ID lookup via HTML fallback, guard missing story items, pick maximum-resolution image candidates, and add Highlights (`/stories/highlights/:id`) support. |
+| wizard (`0023`) | Fix Vimeo empty-array / missing-subtitle crashes, select HLS CDN dynamically, and fall back to `player.vimeo.com/video/:id/config` progressive/HLS streams. |
+| wizard (`0024`) | Fix Pinterest undefined-ID/HTML/image crashes and rank `/originals/` above lower-resolution thumbnails. |
+| wizard (`0025`) | Support TikTok `tt.site` short links, send configured `tiktok` cookies, and pick the highest-bitrate matching stream. |
+| wizard (`0026`) | Reject Dailymotion audio-only downloads for video-only silent HLS streams instead of returning 0-byte files, and guard OAuth/variant crashes. |
+| wizard (`0027`) | Losslessly remux YouTube WebM Opus into Ogg Opus (fixing `.webm` downloads), guard `-vbr off` when copying Opus, add `m4a` audio format, and add `downloadMode: "thumbnail"` for YouTube. |
+| wizard (`0028`) | Enable Loom audio downloads and add lossless `flac` audio format. |
+| wizard (`0029`) | Add Twitch VOD & Highlight (`/videos/:id`) HLS downloads and parameterize Twitch GraphQL clip queries. |
+| wizard (`0030`) | Add YouTube Clips (`/clip/:clipId`) and universal `clipStart`/`clipEnd` FFmpeg timestamp trimming. |
 
 ## Images
 

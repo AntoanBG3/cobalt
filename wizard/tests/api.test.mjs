@@ -19,6 +19,9 @@ const media = Buffer.alloc(8000021, 42);
 const aac = mkdtempSync(join(tmpdir(), "cobalt-hls-"));
 let source, env, createStream, createInternalStream, probeInternalTunnel, chooseSoundcloud;
 const instagramGraphQL = [];
+const redditAuthHeaders = [];
+const tiktokCookies = [];
+const twitchGqlBodies = [];
 
 const get = (url, options) => nativeFetch(url, { signal: AbortSignal.timeout(15000), ...options });
 const submit = async (url, data) => {
@@ -37,6 +40,21 @@ before(async () => {
     ]);
     assert.equal(generated.status, 0, generated.stderr?.toString() || String(generated.error));
 
+    const generatedWebm = spawnSync(ffmpeg, [
+        "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440",
+        "-t", "3", "-c:a", "libopus", "-b:a", "96k", join(aac, "audio.webm"),
+    ]);
+    assert.equal(generatedWebm.status, 0, generatedWebm.stderr?.toString() || String(generatedWebm.error));
+
+    const generatedMp4 = spawnSync(ffmpeg, [
+        "-v", "error",
+        "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=3:r=10",
+        "-f", "lavfi", "-i", "sine=frequency=880:d=3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-movflags", "+faststart", join(aac, "clip.mp4"),
+    ]);
+    assert.equal(generatedMp4.status, 0, generatedMp4.stderr?.toString() || String(generatedMp4.error));
+
     const sourceServer = createServer((req, res) => {
         const url = new URL(req.url, "http://fixture");
         switch (url.pathname) {
@@ -48,6 +66,23 @@ before(async () => {
                 res.setHeader("content-length", bytes.length);
                 return res.end(bytes);
             }
+            case "/audio.webm": {
+                const bytes = readFileSync(join(aac, "audio.webm"));
+                res.setHeader("content-type", "audio/webm");
+                res.setHeader("content-length", bytes.length);
+                return res.end(req.method === "HEAD" ? undefined : bytes);
+            }
+            case "/clip.mp4": {
+                const bytes = readFileSync(join(aac, "clip.mp4"));
+                res.setHeader("content-type", "video/mp4");
+                res.setHeader("content-length", bytes.length);
+                return res.end(req.method === "HEAD" ? undefined : bytes);
+            }
+            case "/dm-silent.m3u8":
+                res.setHeader("content-type", "application/vnd.apple.mpegurl");
+                return res.end(
+                    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.640028\"\nvideo.m3u8\n"
+                );
             case "/video.mp4":
                 res.setHeader("content-type", "video/mp4");
                 if (req.method === "HEAD" || !req.headers.range) {
@@ -104,6 +139,57 @@ before(async () => {
         if (url.hostname === "i.instagram.com" && url.pathname === "/api/v1/oembed/")
             return Response.json({}, { status: 400 });
         if (url.hostname === "www.instagram.com") {
+            if (url.pathname === "/") return new Response('"dtsg":{"token":"fixture-dtsg"}');
+            if (url.pathname === "/api/v1/users/web_profile_info/") {
+                return Response.json({ message: "ig_business_category_subvertical has been deleted" }, { status: 400 });
+            }
+            if (url.pathname === "/bizacct/") {
+                return new Response('<html><script>{"profile_id":"998877"}</script></html>');
+            }
+            if (url.pathname === "/api/graphql/") {
+                const body = String(init?.body || "");
+                if (body.includes("highlight%3A179000111") || body.includes("highlight:179000111")) {
+                    return Response.json({
+                        data: {
+                            xdt_api__v1__feed__reels_media: {
+                                reels_media: [{
+                                    id: "highlight:179000111",
+                                    items: [
+                                        {
+                                            pk: "h1",
+                                            image_versions2: { candidates: [
+                                                { width: 320, height: 320, url: source + "/small.jpg" },
+                                                { width: 1080, height: 1920, url: source + "/image.jpg" },
+                                            ] }
+                                        },
+                                        {
+                                            pk: "h2",
+                                            image_versions2: { candidates: [{ width: 720, height: 1280, url: source + "/image.jpg" }] },
+                                            video_versions: [{ width: 1080, height: 1920, url: source + "/clip.mp4" }],
+                                        },
+                                    ],
+                                }],
+                            },
+                        },
+                    });
+                }
+                return Response.json({
+                    data: {
+                        xdt_api__v1__feed__reels_media: {
+                            reels_media: [{
+                                id: "998877",
+                                items: [{
+                                    pk: "555666",
+                                    image_versions2: { candidates: [
+                                        { width: 480, height: 480, url: source + "/small.jpg" },
+                                        { width: 1440, height: 2560, url: source + "/image.jpg" },
+                                    ] },
+                                }],
+                            }],
+                        },
+                    },
+                });
+            }
             if (url.pathname.endsWith("/embed/captioned/")) return new Response('["init",[],[{}]],');
             if (url.pathname.startsWith("/p/")) return new Response("");
             if (url.pathname === "/graphql/query") {
@@ -112,6 +198,130 @@ before(async () => {
                 if (!authenticated) return Response.json({ errors: [{ message: "Login required" }] }, { status: 401 });
                 return Response.json({ data: { xdt_shortcode_media: { video_url: source + "/video.mp4" } } });
             }
+        }
+        if (url.hostname === "www.reddit.com") {
+            redditAuthHeaders.push(init?.headers?.authorization);
+            if (url.pathname === "/comments/gal123.json") {
+                return Response.json([{
+                    data: { children: [{ data: {
+                        is_gallery: true,
+                        gallery_data: { items: [{ media_id: "m1" }, { media_id: "m2" }] },
+                        media_metadata: {
+                            m1: { status: "valid", e: "Image", m: "image/jpeg", s: { u: source + "/image.jpg?a=1&amp;b=2" } },
+                            m2: { status: "valid", e: "Image", m: "image/png", s: { u: source + "/image.jpg?c=3" } },
+                        },
+                    } }] },
+                }]);
+            }
+            if (url.pathname === "/comments/xpost1.json") {
+                return Response.json([{
+                    data: { children: [{ data: {
+                        url: "https://www.reddit.com/r/orig/comments/abc",
+                        crosspost_parent_list: [{
+                            post_hint: "image",
+                            url: source + "/image.jpg",
+                        }],
+                    } }] },
+                }]);
+            }
+        }
+        if (url.hostname === "api.vimeo.com") {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        if (url.hostname === "player.vimeo.com" && url.pathname === "/video/123456789/config") {
+            return Response.json({
+                video: { duration: 10, title: "Vimeo Fallback", owner: { name: "Creator" } },
+                request: {
+                    files: {
+                        progressive: [
+                            { quality: "720p", width: 1280, height: 720, url: source + "/clip.mp4" },
+                            { quality: "1080p", width: 1920, height: 1080, url: source + "/video.mp4" },
+                        ],
+                    },
+                },
+            });
+        }
+        if (url.hostname === "www.pinterest.com" && url.pathname === "/pin/987654321/") {
+            return new Response(
+                '<img src="https://i.pinimg.com/236x/ab/cd/small.jpg">' +
+                '<script>{"url":"https://i.pinimg.com/originals/ab/cd/full.jpg"}</script>'
+            );
+        }
+        if (url.hostname === "tt.site" && url.pathname === "/short99") {
+            return new Response("", {
+                status: 302,
+                headers: { location: "https://www.tiktok.com/@creator/video/7123456789012345678" },
+            });
+        }
+        if (url.hostname === "www.tiktok.com" && url.pathname === "/@i/video/7123456789012345678") {
+            tiktokCookies.push(String(init?.headers?.cookie || ""));
+            const rehydration = {
+                __DEFAULT_SCOPE__: {
+                    "webapp.video-detail": {
+                        itemInfo: {
+                            itemStruct: {
+                                author: { uniqueId: "creator" },
+                                video: {
+                                    playAddr: source + "/low.mp4",
+                                    bitrateInfo: [
+                                        { Bitrate: 500000, CodecType: "h264", PlayAddr: { UrlList: [source + "/low.mp4"] } },
+                                        { Bitrate: 2500000, CodecType: "h264", PlayAddr: { UrlList: [source + "/clip.mp4"] } },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+            return new Response(
+                `<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify(rehydration)}</script>`
+            );
+        }
+        if (url.hostname === "graphql.api.dailymotion.com") {
+            if (url.pathname === "/oauth/token") {
+                const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64");
+                return Response.json({ access_token: `hdr.${payload}.sig` });
+            }
+            return Response.json({
+                data: {
+                    media: {
+                        __typename: "Video",
+                        xid: "x8silent",
+                        hlsURL: source + "/dm-silent.m3u8",
+                        duration: 10,
+                        title: "Silent Clip",
+                        channel: { displayName: "DMUser" },
+                    },
+                },
+            });
+        }
+        if (url.hostname === "www.loom.com" && url.pathname.endsWith("/transcoded-url")) {
+            return Response.json({ url: source + "/clip.mp4?sig=1" });
+        }
+        if (url.hostname === "gql.twitch.tv") {
+            const parsed = JSON.parse(String(init?.body || "{}"));
+            twitchGqlBodies.push(parsed);
+            if (parsed?.variables?.id === "22334455") {
+                return Response.json({
+                    data: {
+                        video: { id: "22334455", title: "Stream Highlight", lengthSeconds: 120, owner: { login: "streamer" } },
+                        videoPlaybackAccessToken: { value: "tok", signature: "sig" },
+                    },
+                });
+            }
+        }
+        if (url.hostname === "usher.ttvnw.net" && url.pathname === "/vod/22334455.m3u8") {
+            return new Response(
+                `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080\n${source}/audio.m3u8\n`
+            );
+        }
+        if (url.hostname === "i.ytimg.com" && url.pathname === "/vi/dQw4w9WgXcQ/maxresdefault.jpg") {
+            return new Response("fixture-image", { status: 200, headers: { "content-type": "image/jpeg" } });
+        }
+        if (url.hostname === "www.youtube.com" && url.pathname === "/clip/UgkxTestClip12345") {
+            return new Response(
+                '<html><script>{"clipConfig":{"startTimeMs":"500","endTimeMs":"1500"},"currentVideoEndpoint":{"watchEndpoint":{"videoId":"dQw4w9WgXcQ"}}}</script></html>'
+            );
         }
         if (url.hostname === "api-http2.tumblr.com") return Response.json({
             response: { timeline: { elements: [{
@@ -143,10 +353,51 @@ before(async () => {
     Innertube.create = async () => ({ session: { context: { client: {} } } });
     Innertube.prototype.getBasicInfo = async (id, { client }) => {
         assert.equal(client, "IOS");
+        const webmSize = readFileSync(join(aac, "audio.webm")).length;
+        const mp4Size = readFileSync(join(aac, "clip.mp4")).length;
         return {
-            basic_info: { id, title: "Test caption", author: "Test author", duration: 2 },
+            basic_info: {
+                id,
+                title: "Test caption",
+                author: "Test author",
+                duration: 3,
+                thumbnail: [{ url: source + "/image.jpg" }],
+            },
             playability_status: { status: "OK" },
             captions: { caption_tracks: [{ base_url: source + "/caption.vtt", language_code: "en" }] },
+            streaming_data: {
+                adaptive_formats: [
+                    {
+                        itag: 251,
+                        bitrate: 160000,
+                        content_length: webmSize,
+                        mime_type: 'audio/webm; codecs="opus"',
+                        has_audio: true,
+                        has_video: false,
+                        url: source + "/audio.webm",
+                    },
+                    {
+                        itag: 140,
+                        bitrate: 128000,
+                        content_length: mp4Size,
+                        mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                        has_audio: true,
+                        has_video: false,
+                        url: source + "/clip.mp4",
+                    },
+                    {
+                        itag: 137,
+                        bitrate: 2000000,
+                        content_length: mp4Size,
+                        mime_type: 'video/mp4; codecs="avc1.640028"',
+                        has_audio: false,
+                        has_video: true,
+                        width: 1920,
+                        height: 1080,
+                        url: source + "/clip.mp4",
+                    },
+                ],
+            },
         };
     };
 
@@ -289,4 +540,140 @@ test("YouTube caption requests download only TXT or SRT and report missing langu
     assert.equal(missing.body.error.code, "error.api.captions.language_unavailable");
     const unsupported = await submit("https://example.tumblr.com/post/1234567890", { downloadMode: "captions" });
     assert.equal(unsupported.body.error.code, "error.api.service.captions_not_supported");
+});
+
+test("Reddit omits undefined auth header and supports galleries and crosspost images", async () => {
+    redditAuthHeaders.length = 0;
+    const gal = await submit("https://www.reddit.com/r/pics/comments/gal123/gallery/", { alwaysProxy: false });
+    assert.equal(gal.status, 200, JSON.stringify(gal.body));
+    assert.equal(gal.body.status, "picker");
+    assert.equal(gal.body.picker.length, 2);
+    assert.equal(gal.body.picker[0].url, source + "/image.jpg?a=1&b=2");
+    assert.ok(redditAuthHeaders.every(h => h === undefined), "must not send Authorization: undefined");
+
+    const xpost = await submit("https://www.reddit.com/r/test/comments/xpost1/cross/", {});
+    assert.equal(xpost.status, 200, JSON.stringify(xpost.body));
+    assert.equal(xpost.body.status, "tunnel");
+    assert.match(xpost.body.filename, /\.jpg$/);
+});
+
+test("Instagram supports business story HTML fallback, max-res photos, and highlights", async () => {
+    const story = await submit("https://www.instagram.com/stories/bizacct/555666/", { alwaysProxy: false });
+    assert.equal(story.status, 200, JSON.stringify(story.body));
+    assert.equal(story.body.status, "tunnel");
+    assert.equal(await (await get(story.body.url)).text(), "fixture-image");
+
+    const hl = await submit("https://www.instagram.com/stories/highlights/179000111/", { alwaysProxy: false });
+    assert.equal(hl.status, 200, JSON.stringify(hl.body));
+    assert.equal(hl.body.status, "picker");
+    assert.deepEqual(hl.body.picker.map(i => i.type), ["photo", "video"]);
+    assert.equal(hl.body.picker[0].url, source + "/image.jpg");
+});
+
+test("Vimeo falls back to player config when OAuth fails", async () => {
+    const { status, body } = await submit("https://vimeo.com/123456789", { videoQuality: "720", alwaysProxy: false });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.status, "redirect");
+    assert.equal(body.url, source + "/clip.mp4");
+});
+
+test("Pinterest selects /originals/ image over lower-resolution thumbnails", async () => {
+    const { default: pinterest } = await import("./src/processing/services/pinterest.js");
+    const direct = await pinterest({ id: "987654321" });
+    assert.equal(direct.urls, "https://i.pinimg.com/originals/ab/cd/full.jpg");
+    assert.equal(direct.filename, "pinterest_987654321.jpg");
+
+    const { status, body } = await submit("https://www.pinterest.com/pin/987654321/", { alwaysProxy: false });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.status, "tunnel");
+    assert.equal(body.filename, "pinterest_987654321.jpg");
+});
+
+test("TikTok resolves tt.site short links, sends configured cookies, and picks highest bitrate", async () => {
+    const { loadFromFile } = await import("./src/processing/cookie/manager.js");
+    const cookieFile = join(aac, "tiktok-fixture.json");
+    writeFileSync(cookieFile, JSON.stringify({
+        instagram: ["sessionid=fixture"],
+        tiktok: ["sessionid=tt-fixture"],
+    }));
+    await loadFromFile(cookieFile);
+
+    const { status, body } = await submit("https://tt.site/short99", { alwaysProxy: false });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.status, "tunnel");
+    assert.ok(tiktokCookies.some(c => c.includes("sessionid=tt-fixture")));
+    const bytes = Buffer.from(await (await get(body.url)).arrayBuffer());
+    assert.ok(bytes.length > 0);
+});
+
+test("Dailymotion rejects audio-only downloads for video-only silent HLS streams", async () => {
+    const { status, body } = await submit("https://www.dailymotion.com/video/x8silent", { downloadMode: "audio" });
+    assert.equal(status, 400);
+    assert.equal(body.error.code, "error.api.fetch.empty");
+});
+
+test("Loom supports audio extraction and FLAC lossless audio format", async () => {
+    const { status, body } = await submit("https://www.loom.com/share/0123456789abcdef0123456789abcdef", {
+        downloadMode: "audio",
+        audioFormat: "flac",
+    });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.status, "tunnel");
+    assert.ok(body.filename.endsWith(".flac"));
+    const bytes = Buffer.from(await (await get(body.url)).arrayBuffer());
+    assert.equal(bytes.subarray(0, 4).toString("ascii"), "fLaC");
+    const decoded = spawnSync(ffmpeg, ["-v", "error", "-i", "pipe:0", "-f", "s16le", "pipe:1"], { input: bytes });
+    assert.equal(decoded.status, 0, decoded.stderr?.toString());
+    assert.ok(decoded.stdout.length > 10000);
+});
+
+test("YouTube remuxes Opus into real Ogg Opus, supports M4A and thumbnails", async () => {
+    const link = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    const opusRes = await submit(link, { downloadMode: "audio", audioFormat: "best" });
+    assert.equal(opusRes.status, 200, JSON.stringify(opusRes.body));
+    assert.ok(opusRes.body.filename.endsWith(".opus"));
+    const opusBytes = Buffer.from(await (await get(opusRes.body.url)).arrayBuffer());
+    assert.equal(opusBytes.subarray(0, 4).toString("ascii"), "OggS", "Opus output must be OggS, not raw WebM");
+
+    const m4aRes = await submit(link, { downloadMode: "audio", audioFormat: "m4a" });
+    assert.equal(m4aRes.status, 200, JSON.stringify(m4aRes.body));
+    assert.ok(m4aRes.body.filename.endsWith(".m4a"));
+
+    const thumbRes = await submit(link, { downloadMode: "thumbnail" });
+    assert.equal(thumbRes.status, 200, JSON.stringify(thumbRes.body));
+    assert.equal(thumbRes.body.filename, "youtube_dQw4w9WgXcQ_thumbnail.jpg");
+});
+
+test("Twitch supports VODs/highlights via HLS using parameterized GraphQL variables", async () => {
+    twitchGqlBodies.length = 0;
+    const { status, body } = await submit("https://www.twitch.tv/videos/22334455", { videoQuality: "1080" });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.status, "tunnel");
+    assert.ok(body.filename.endsWith(".mp4"));
+    assert.equal(twitchGqlBodies[0]?.variables?.id, "22334455");
+});
+
+test("YouTube Clips and universal clipStart/clipEnd trim output via FFmpeg", async () => {
+    const fullRes = await submit("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
+        downloadMode: "audio",
+        audioFormat: "wav",
+    });
+    assert.equal(fullRes.status, 200, JSON.stringify(fullRes.body));
+    const fullBytes = Buffer.from(await (await get(fullRes.body.url)).arrayBuffer());
+
+    const clipRes = await submit("https://www.youtube.com/clip/UgkxTestClip12345", {
+        downloadMode: "audio",
+        audioFormat: "wav",
+    });
+    assert.equal(clipRes.status, 200, JSON.stringify(clipRes.body));
+    const clipBytes = Buffer.from(await (await get(clipRes.body.url)).arrayBuffer());
+    assert.ok(clipBytes.length > 1000 && clipBytes.length < fullBytes.length * 0.65,
+        `expected 1s clip (${clipBytes.length}B) to be much shorter than 3s full (${fullBytes.length}B)`);
+
+    const badClip = await submit("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
+        clipStart: 10,
+        clipEnd: 5,
+    });
+    assert.equal(badClip.status, 400);
+    assert.equal(badClip.body.error.code, "error.api.invalid_body");
 });

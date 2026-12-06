@@ -1,0 +1,57 @@
+diff --git a/api/src/processing/schema.js b/api/src/processing/schema.js
+--- a/api/src/processing/schema.js
++++ b/api/src/processing/schema.js
+@@ -11,7 +11,7 @@
+     ).default("128"),
+ 
+     audioFormat: z.enum(
+-        ["best", "mp3", "ogg", "wav", "opus", "m4a"]
++        ["best", "mp3", "ogg", "wav", "opus", "m4a", "flac"]
+     ).default("mp3"),
+ 
+     downloadMode: z.enum(
+diff --git a/api/src/processing/service-config.js b/api/src/processing/service-config.js
+--- a/api/src/processing/service-config.js
++++ b/api/src/processing/service-config.js
+@@ -1,6 +1,6 @@
+ import UrlPattern from "url-pattern";
+ 
+-export const audioIgnore = new Set(["vk", "ok", "loom"]);
++export const audioIgnore = new Set(["vk", "ok"]);
+ export const hlsExceptions = new Set(["dailymotion", "vimeo", "rutube", "bsky", "youtube"]);
+ 
+ export const services = {
+diff --git a/api/src/stream/ffmpeg.js b/api/src/stream/ffmpeg.js
+--- a/api/src/stream/ffmpeg.js
++++ b/api/src/stream/ffmpeg.js
+@@ -179,10 +179,15 @@
+ }
+ 
+ const convertAudio = async (streamInfo, res) => {
++    const isLossless = streamInfo.audioFormat === 'wav' || streamInfo.audioFormat === 'flac';
+     const args = [
+         '-i', streamInfo.urls,
+         '-vn',
+-        ...(streamInfo.audioCopy ? ['-c:a', 'copy'] : ['-b:a', `${streamInfo.audioBitrate}k`]),
++        ...(streamInfo.audioCopy
++            ? ['-c:a', 'copy']
++            : isLossless
++                ? []
++                : ['-b:a', `${streamInfo.audioBitrate}k`]),
+     ];
+ 
+     if (streamInfo.audioFormat === 'mp3' && streamInfo.audioBitrate === '8') {
+diff --git a/api/src/stream/shared.js b/api/src/stream/shared.js
+--- a/api/src/stream/shared.js
++++ b/api/src/stream/shared.js
+@@ -85,6 +85,10 @@
+         return 1411 / 128;
+     }
+ 
++    if (streamInfo.audioFormat === 'flac') {
++        return 900 / 128;
++    }
++
+     if (streamInfo.audioCopy) {
+         return 1;
+     }

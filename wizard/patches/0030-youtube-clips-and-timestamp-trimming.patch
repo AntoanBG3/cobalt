@@ -1,0 +1,330 @@
+diff --git a/api/src/processing/match-action.js b/api/src/processing/match-action.js
+--- a/api/src/processing/match-action.js
++++ b/api/src/processing/match-action.js
+@@ -21,7 +21,16 @@
+     audioBitrate,
+     alwaysProxy,
+     localProcessing,
++    clipStart,
++    clipEnd,
+ }) {
++    if (clipStart !== undefined && clipEnd !== undefined && clipEnd <= clipStart) {
++        return createResponse("error", {
++            code: "error.api.invalid_body"
++        });
++    }
++    const hasClip = clipStart !== undefined || clipEnd !== undefined;
++
+     let action,
+         responseType = "tunnel",
+         defaultParams = {
+@@ -37,6 +46,8 @@
+             captionFormat: r.captionFormat,
+             cover: !disableMetadata ? r.cover : false,
+             cropCover: !disableMetadata ? r.cropCover : false,
++            ...(clipStart !== undefined ? { clipStart } : {}),
++            ...(clipEnd !== undefined ? { clipEnd } : {}),
+         },
+         params = {};
+ 
+@@ -279,6 +290,16 @@
+         defaultParams.filename += `.${audioFormat}`;
+     }
+ 
++    if (hasClip) {
++        if (action === "video" && (responseType === "redirect" || params.type === "proxy")) {
++            responseType = "tunnel";
++            params.type = "remux";
++        } else if (action === "audio" && params.type === "proxy") {
++            params.type = "audio";
++            params.audioCopy = true;
++        }
++    }
++
+     // alwaysProxy is set to true in match.js if localProcessing is forced
+     if (alwaysProxy && responseType === "redirect") {
+         responseType = "tunnel";
+@@ -287,7 +308,7 @@
+ 
+     // TODO: add support for HLS
+     // (very painful)
+-    if (action !== "captions" && !params.isHLS && responseType !== "picker") {
++    if (action !== "captions" && !params.isHLS && responseType !== "picker" && !hasClip) {
+         const isPreferredWithExtra =
+             localProcessing === "preferred" && extraProcessingTypes.has(params.type);
+ 
+diff --git a/api/src/processing/match.js b/api/src/processing/match.js
+--- a/api/src/processing/match.js
++++ b/api/src/processing/match.js
+@@ -83,6 +83,16 @@
+             });
+         }
+ 
++        if (
++            params.clipStart !== undefined
++            && params.clipEnd !== undefined
++            && params.clipEnd <= params.clipStart
++        ) {
++            return createResponse("error", {
++                code: "error.api.invalid_body"
++            });
++        }
++
+         // youtubeHLS will be fully removed in the future
+         let youtubeHLS = params.youtubeHLS;
+         const hlsEnv = env.enableDeprecatedYoutubeHls;
+@@ -130,7 +140,10 @@
+             case "youtube":
+                 let fetchInfo = {
+                     dispatcher,
+-                    id: patternMatch.id.slice(0, 11),
++                    id: patternMatch.id?.slice(0, 11),
++                    clipId: patternMatch.clipId,
++                    clipStart: params.clipStart,
++                    clipEnd: params.clipEnd,
+                     quality: params.videoQuality,
+                     codec: params.youtubeVideoCodec,
+                     container: params.youtubeVideoContainer,
+@@ -374,6 +387,8 @@
+             audioBitrate: params.audioBitrate,
+             alwaysProxy: params.alwaysProxy || localProcessing === "forced",
+             localProcessing,
++            clipStart: params.clipStart ?? r.clipStart,
++            clipEnd: params.clipEnd ?? r.clipEnd,
+         })
+     } catch {
+         return createResponse("error", {
+diff --git a/api/src/processing/schema.js b/api/src/processing/schema.js
+--- a/api/src/processing/schema.js
++++ b/api/src/processing/schema.js
+@@ -70,5 +70,8 @@
+ 
+     youtubeHLS: z.boolean().default(false),
+     youtubeBetterAudio: z.boolean().default(false),
++
++    clipStart: z.number().min(0).max(86400).optional(),
++    clipEnd: z.number().min(0).max(86400).optional(),
+ })
+ .strict();
+diff --git a/api/src/processing/service-config.js b/api/src/processing/service-config.js
+--- a/api/src/processing/service-config.js
++++ b/api/src/processing/service-config.js
+@@ -222,7 +222,8 @@
+             "watch?v=:id",
+             "embed/:id",
+             "watch/:id",
+-            "v/:id"
++            "v/:id",
++            "clip/:clipId"
+         ],
+         subdomains: ["music", "m"],
+     }
+diff --git a/api/src/processing/service-patterns.js b/api/src/processing/service-patterns.js
+--- a/api/src/processing/service-patterns.js
++++ b/api/src/processing/service-patterns.js
+@@ -89,5 +89,6 @@
+         (pattern.ownerId?.length <= 10 && pattern.videoId?.length <= 10 && pattern.videoId?.accessKey <= 18),
+ 
+     "youtube": pattern =>
+-        pattern.id?.length <= 11,
++        pattern.id?.length <= 11 ||
++        (pattern.clipId?.length >= 10 && pattern.clipId?.length <= 64),
+ }
+diff --git a/api/src/processing/services/youtube.js b/api/src/processing/services/youtube.js
+--- a/api/src/processing/services/youtube.js
++++ b/api/src/processing/services/youtube.js
+@@ -4,7 +4,7 @@
+ import { fetch, Request } from "undici";
+ import { Innertube, Platform, Session } from "youtubei.js";
+ 
+-import { env } from "../../config.js";
++import { env, genericUserAgent } from "../../config.js";
+ import { getCookie } from "../cookie/manager.js";
+ import { getYouTubeSession } from "../helpers/youtube-session.js";
+ import {
+@@ -205,7 +205,52 @@
+     }
+ }
+ 
++const resolveYouTubeClip = async (clipId, dispatcher) => {
++    const html = await globalThis.fetch(`https://www.youtube.com/clip/${encodeURIComponent(clipId)}`, {
++        dispatcher,
++        headers: {
++            "user-agent": genericUserAgent,
++            "accept-language": "en-US,en;q=0.9",
++        },
++    }).then(r => r.status === 200 ? r.text() : undefined).catch(() => {});
++
++    if (!html) return;
++
++    const clipConfigMatch = html.match(/"clipConfig"\s*:\s*(\{[^}]+\})/);
++    let clipConfig;
++    try {
++        clipConfig = clipConfigMatch && JSON.parse(clipConfigMatch[1]);
++    } catch {}
++
++    const startMs = Number(clipConfig?.startTimeMs);
++    const endMs = Number(clipConfig?.endTimeMs);
++    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return;
++
++    const videoId = html.match(/"currentVideoEndpoint"\s*:\s*\{[^}]*"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/)?.[1]
++        || html.match(/"videoDetails"\s*:\s*\{[^}]*"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/)?.[1]
++        || html.match(/"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/)?.[1];
++
++    if (!videoId) return;
++
++    return {
++        videoId,
++        clipStart: startMs / 1000,
++        clipEnd: endMs / 1000,
++    };
++}
++
+ export default async function (o) {
++    if (o.clipId && !o.id) {
++        const resolved = await resolveYouTubeClip(o.clipId, o.dispatcher);
++        if (!resolved) return { error: "fetch.fail" };
++        o = {
++            ...o,
++            id: resolved.videoId,
++            clipStart: o.clipStart ?? resolved.clipStart,
++            clipEnd: o.clipEnd ?? resolved.clipEnd,
++        };
++    }
++
+     if (o.isThumbnailOnly) {
+         const candidates = [
+             `https://i.ytimg.com/vi/${o.id}/maxresdefault.jpg`,
+@@ -363,7 +408,13 @@
+         return { error: "content.video.live" };
+     }
+ 
+-    if (basicInfo.duration > env.durationLimit) {
++    const clipDuration =
++        typeof o.clipStart === "number" && typeof o.clipEnd === "number" && o.clipEnd > o.clipStart
++            ? o.clipEnd - o.clipStart
++            : undefined;
++    const effectiveDuration = clipDuration ?? basicInfo.duration;
++
++    if (effectiveDuration > env.durationLimit) {
+         return { error: "content.too_long" };
+     }
+ 
+@@ -651,6 +702,8 @@
+             bestAudio,
+             isHLS: useHLS,
+             originalRequest,
++            ...(o.clipStart !== undefined ? { clipStart: o.clipStart } : {}),
++            ...(o.clipEnd !== undefined ? { clipEnd: o.clipEnd } : {}),
+ 
+             cover,
+             cropCover: basicInfo.author.endsWith("- Topic"),
+@@ -698,7 +751,9 @@
+             filenameAttributes,
+             fileMetadata,
+             isHLS: useHLS,
+-            originalRequest
++            originalRequest,
++            ...(o.clipStart !== undefined ? { clipStart: o.clipStart } : {}),
++            ...(o.clipEnd !== undefined ? { clipEnd: o.clipEnd } : {}),
+         }
+     }
+ 
+diff --git a/api/src/stream/ffmpeg.js b/api/src/stream/ffmpeg.js
+--- a/api/src/stream/ffmpeg.js
++++ b/api/src/stream/ffmpeg.js
+@@ -122,10 +122,27 @@
+     }
+ }
+ 
++const getClipStart = (streamInfo) =>
++    typeof streamInfo.clipStart === 'number' && Number.isFinite(streamInfo.clipStart) && streamInfo.clipStart > 0
++        ? streamInfo.clipStart
++        : undefined;
++
++const getClipDuration = (streamInfo) => {
++    if (typeof streamInfo.clipEnd !== 'number' || !Number.isFinite(streamInfo.clipEnd)) return;
++    const start = getClipStart(streamInfo) || 0;
++    const duration = streamInfo.clipEnd - start;
++    return duration > 0 ? duration : undefined;
++};
++
+ const remux = async (streamInfo, res) => {
+     const format = streamInfo.filename.split('.').pop();
+     const urls = Array.isArray(streamInfo.urls) ? streamInfo.urls : [streamInfo.urls];
+-    const args = urls.flatMap(url => ['-i', url]);
++    const clipStart = getClipStart(streamInfo);
++    const clipDuration = getClipDuration(streamInfo);
++    const args = urls.flatMap(url => [
++        ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
++        '-i', url,
++    ]);
+ 
+     // if the stream type is merge, we expect two URLs
+     if (streamInfo.type === 'merge' && urls.length !== 2) {
+@@ -173,6 +190,13 @@
+         args.push(...convertMetadataToFFmpeg(streamInfo.metadata));
+     }
+ 
++    if (clipDuration !== undefined) {
++        args.push('-t', String(clipDuration));
++    }
++    if (clipStart !== undefined || clipDuration !== undefined) {
++        args.push('-avoid_negative_ts', 'make_zero');
++    }
++
+     args.push('-f', format === 'mkv' ? 'matroska' : format, 'pipe:3');
+ 
+     await render(res, streamInfo, args);
+@@ -180,7 +204,10 @@
+ 
+ const convertAudio = async (streamInfo, res) => {
+     const isLossless = streamInfo.audioFormat === 'wav' || streamInfo.audioFormat === 'flac';
++    const clipStart = getClipStart(streamInfo);
++    const clipDuration = getClipDuration(streamInfo);
+     const args = [
++        ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
+         '-i', streamInfo.urls,
+         '-vn',
+         ...(streamInfo.audioCopy
+@@ -209,6 +236,10 @@
+         args.push(...convertMetadataToFFmpeg(streamInfo.metadata));
+     }
+ 
++    if (clipDuration !== undefined) {
++        args.push('-t', String(clipDuration));
++    }
++
+     args.push(
+         '-f',
+         streamInfo.audioFormat === 'm4a' ? 'ipod' : streamInfo.audioFormat,
+@@ -224,13 +255,17 @@
+ }
+ 
+ const convertGif = async (streamInfo, res) => {
++    const clipStart = getClipStart(streamInfo);
++    const clipDuration = getClipDuration(streamInfo);
+     const args = [
++        ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
+         '-i', streamInfo.urls,
+ 
+         '-vf',
+         'scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
+         '-loop', '0',
+ 
++        ...(clipDuration !== undefined ? ['-t', String(clipDuration)] : []),
+         '-f', 'gif', 'pipe:3',
+     ];
+ 
+diff --git a/api/src/stream/manage.js b/api/src/stream/manage.js
+--- a/api/src/stream/manage.js
++++ b/api/src/stream/manage.js
+@@ -47,6 +47,8 @@
+             subtitles: obj.subtitles,
+ 
+             captionFormat: obj.captionFormat,
++            ...(obj.clipStart !== undefined ? { clipStart: obj.clipStart } : {}),
++            ...(obj.clipEnd !== undefined ? { clipEnd: obj.clipEnd } : {}),
+         };
+ 
+     // FIXME: this is now a Promise, but it is not awaited
