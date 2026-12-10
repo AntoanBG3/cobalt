@@ -1,6 +1,6 @@
 # cobalt (wizard fork)
 
-Self-hosted media downloader API and lightweight Windows 98 web client, built weekly on top of upstream `imputnet/cobalt` with 30 tested bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
+Self-hosted media downloader API and lightweight Windows 98 web client, built weekly on top of upstream `imputnet/cobalt` with 29 tested patches of bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
 
 [![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)

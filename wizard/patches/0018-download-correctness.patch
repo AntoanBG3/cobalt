@@ -105,7 +105,7 @@ index 8fea5451..39c8847f 100644
  }
  
 diff --git a/api/src/stream/internal-hls.js b/api/src/stream/internal-hls.js
-index 4384452d..479b379f 100644
+index 9dc146ba..25dcc122 100644
 --- a/api/src/stream/internal-hls.js
 +++ b/api/src/stream/internal-hls.js
 @@ -2,25 +2,12 @@ import HLS from "hls-parser";
@@ -303,10 +303,10 @@ index f8df16b3..836540d6 100644
  
  export async function estimateTunnelLength(streamInfo, multiplier = 1.1, signal) {
 diff --git a/api/src/stream/stream.js b/api/src/stream/stream.js
-index f47cd955..583e8978 100644
+index f47cd955..96201ec8 100644
 --- a/api/src/stream/stream.js
 +++ b/api/src/stream/stream.js
-@@ -8,10 +8,19 @@ import { destroyInternalStream } from "./manage.js";
+@@ -8,10 +8,20 @@ import { destroyInternalStream } from "./manage.js";
  
  export default async function(res, streamInfo) {
      try {
@@ -323,7 +323,8 @@ index f47cd955..583e8978 100644
 +            };
 +            if (res.destroyed) {
 +                release();
-+                if (proxyURL) return;
++                if (!proxyURL) [streamInfo.urls].flat().forEach(destroyInternalStream);
++                return;
 +            } else {
 +                res.once('close', release);
 +            }
