@@ -1,8 +1,8 @@
 diff --git a/api/src/processing/services/instagram.js b/api/src/processing/services/instagram.js
-index 173b3ae6..16ca60dd 100644
+index a990bc34..8ee0d781 100644
 --- a/api/src/processing/services/instagram.js
 +++ b/api/src/processing/services/instagram.js
-@@ -423,9 +423,10 @@ export default function instagram(obj) {
+@@ -429,9 +429,10 @@ export default function instagram(obj) {
      }
 
      async function getPost(id, alwaysProxy) {

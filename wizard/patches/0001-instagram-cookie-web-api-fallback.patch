@@ -16,39 +16,112 @@ the web api (www.instagram.com/api/v1/media/<id>/info/) accepts the same
 cookie and returns the same item with video_versions, so try it when the
 mobile api returns nothing and a cookie is set.
 ---
- api/src/processing/services/instagram.js | 12 ++++++++++++
- 1 file changed, 12 insertions(+)
+ api/src/processing/services/instagram.js | 24 ++++++++++++-
+ api/test/instagram-web.test.js           | 46 ++++++++++++++++++++++++
+ 2 files changed, 69 insertions(+), 1 deletion(-)
+ create mode 100644 api/test/instagram-web.test.js
 
 diff --git a/api/src/processing/services/instagram.js b/api/src/processing/services/instagram.js
-index 0fa2552..173b3ae 100644
+index 0fa2552..a990bc3 100644
 --- a/api/src/processing/services/instagram.js
 +++ b/api/src/processing/services/instagram.js
-@@ -135,6 +135,15 @@ export default function instagram(obj) {
+@@ -135,6 +135,21 @@ export default function instagram(obj) {
          return mediaInfo?.items?.[0];
      }
  
-+    async function requestWebApi(mediaId, cookie) {
-+        const mediaInfo = await request(
-+            `https://www.instagram.com/api/v1/media/${mediaId}/info/`,
-+            cookie
-+        ).catch(() => {});
++    async function requestWebPost(mediaId, cookie, id, alwaysProxy) {
++        try {
++            const response = await request(`https://www.instagram.com/api/v1/media/${mediaId}/info/`, cookie);
++            const item = response?.items?.[0];
++            if (!item) return;
++            if (item.user?.is_private) return { error: 'content.post.private' };
++            if (item.media_type === 2 && !item.video_versions?.length) return;
 +
-+        return mediaInfo?.items?.[0];
++            const post = extractNewPost(item, id, alwaysProxy);
++            if (post?.urls || post?.picker?.length) return post;
++        } catch {
++            // The embed can still resolve malformed or incomplete web responses.
++        }
 +    }
 +
      async function requestHTML(id, cookie) {
          const data = await fetch(`https://www.instagram.com/p/${id}/embed/captioned/`, {
              headers: {
-@@ -436,6 +445,9 @@ export default function instagram(obj) {
+@@ -425,7 +440,8 @@ export default function instagram(obj) {
+             const token = bearer?.values()?.token;
+ 
+             // get media_id for mobile api, three methods
+-            let media_id = await getMediaId(id);
++            const publicMediaId = await getMediaId(id);
++            let media_id = publicMediaId;
+             if (!media_id && token) media_id = await getMediaId(id, { token });
+             if (!media_id && cookie) media_id = await getMediaId(id, { cookie });
+ 
+@@ -436,6 +452,12 @@ export default function instagram(obj) {
              if (media_id && !hasData(data)) data = await requestMobileApi(media_id);
              if (media_id && cookie && !hasData(data)) data = await requestMobileApi(media_id, { cookie });
  
 +            // web api (cookie), in case the mobile api rejects the cookie session
-+            if (media_id && cookie && !hasData(data)) data = await requestWebApi(media_id, cookie);
++            if (publicMediaId && cookie && !hasData(data)) {
++                const post = await requestWebPost(publicMediaId, cookie, id, alwaysProxy);
++                if (post) return post;
++            }
 +
              // html embed (no cookie, cookie)
              if (!hasData(data)) data = await requestHTML(id);
              if (!hasData(data) && cookie) data = await requestHTML(id, cookie);
+diff --git a/api/test/instagram-web.test.js b/api/test/instagram-web.test.js
+new file mode 100644
+index 0000000..baf3fc7
+--- /dev/null
++++ b/api/test/instagram-web.test.js
+@@ -0,0 +1,46 @@
++import assert from "node:assert/strict";
++import { mkdtemp, writeFile, rm } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { test } from "node:test";
++import instagram from "../src/processing/services/instagram.js";
++import { loadFromFile } from "../src/processing/cookie/manager.js";
++
++test('web fallback for a publicly resolvable reel', async t => {
++    const dir = await mkdtemp(join(tmpdir(), 'cobalt-instagram-'));
++    t.after(() => rm(dir, { recursive: true, force: true }));
++    const cookies = join(dir, 'cookies.json');
++    await writeFile(cookies, JSON.stringify({ instagram: ['test=fixture'] }));
++    t.mock.method(globalThis, 'setInterval', () => 1);
++    await loadFromFile(cookies);
++
++    let item;
++    let embedRequests = 0;
++    const video = 'https://example.invalid/reel.mp4';
++    const fixtureResponse = input => {
++        const url = new URL(input);
++        if (url.pathname.includes('/oembed/')) return Response.json({ media_id: '1' });
++        if (url.hostname === 'i.instagram.com') return Response.json({ status: 'fail' });
++        if (url.pathname.endsWith('/info/')) return Response.json({ items: [item] });
++        if (url.pathname.endsWith('/embed/captioned/')) {
++            embedRequests++;
++            const data = { gql_data: { shortcode_media: { video_url: video } } };
++            const embed = JSON.stringify({ contextJSON: JSON.stringify(data) });
++            return new Response(`"init",[],[${embed}]],`);
++        }
++        throw new Error('unexpected request');
++    };
++    t.mock.method(globalThis, 'fetch', input => Promise.resolve(fixtureResponse(input)));
++
++    item = { media_type: 2, video_versions: [{ url: video, width: 32, height: 32 }] };
++    assert.equal((await instagram({ postId: 'fixture' })).urls, video);
++    assert.equal(embedRequests, 0);
++
++    item = { media_type: 2, image_versions2: { candidates: [{ url: 'cover.jpg' }] } };
++    assert.equal((await instagram({ postId: 'fixture' })).urls, video);
++    assert.equal(embedRequests, 1);
++
++    item = { user: { is_private: true }, video_versions: [{ url: video }] };
++    assert.deepEqual(await instagram({ postId: 'fixture' }), { error: 'content.post.private' });
++    assert.equal(embedRequests, 1);
++});
 -- 
 2.43.0
 

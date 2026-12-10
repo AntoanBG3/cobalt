@@ -42,7 +42,8 @@ jobs:
           repository: ${{ env.UPSTREAM }}
           ref: ${{ env.UPSTREAM_REF }}
           path: upstream
-          fetch-depth: 1
+          # Full history: apply-patches.sh falls back to a 3-way merge, which needs the blobs a patch was made against.
+          fetch-depth: 0
 
       - name: Apply wizard patches
         run: bash fork/wizard/apply-patches.sh upstream

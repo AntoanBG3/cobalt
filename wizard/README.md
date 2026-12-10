@@ -4,7 +4,7 @@ Architecture, patch inventory, local test commands, and release workflow for the
 
 ## Layout
 
-- `patches/` — 30 ordered unified diffs (`0001`–`0030`) applied on top of fresh upstream `imputnet/cobalt:main` during each build. Patches already merged upstream are skipped automatically; patches that conflict fail CI so they can be refreshed or dropped.
+- `patches/` — 29 ordered unified diffs (`0001`–`0030`; `0019`'s review fixes were folded into the patches they fixed) applied on top of fresh upstream `imputnet/cobalt:main` during each build. Patches already merged upstream are skipped automatically. A patch whose surrounding lines moved upstream is placed with a 3-way merge and CI warns to refresh it; a patch that truly conflicts fails CI so it can be refreshed or dropped.
 - `apply-patches.sh` — Applies `patches/*.patch` onto a checkout of upstream `imputnet/cobalt` (`bash wizard/apply-patches.sh /path/to/upstream`).
 - `upstream-backports/` — Reference diffs used by `apply-patches.sh` to detect when upstream has already absorbed changes carried by the stack.
 - `page/` — Lightweight Windows 98 web client styled with [98.css](https://github.com/jdan/98.css) (MIT) that talks directly to a cobalt API instance (Turnstile sessions, tunnels, pickers, direct-download toggle, and YouTube transcripts).
@@ -33,7 +33,6 @@ Architecture, patch inventory, local test commands, and release workflow for the
 | `0016-start-ffmpeg-before-size-probe.patch` | Stream FFmpeg output immediately instead of blocking on slow size probes (`-1` marks unknown estimated length). |
 | `0017-release-subtitle-tunnels.patch` | Release subtitle tunnel resources on completion and client disconnect, including before dispatch. |
 | `0018-download-correctness.patch` | Fix audio/remux container handling, `mp4a` typo, and download edge cases across services. |
-| `0019-pr-review-fixes.patch` | Guard edge cases in Instagram, HLS, and stream handlers uncovered during review. |
 | `0020-rate-limit-hardening.patch` | Stringify session rate-limit `Buffer` keys per IP, parse `JWT_EXPIRY` as integer seconds (rejecting string `exp`), normalize IPv4-mapped IPv6 in API-key allowlists, and add `GLOBAL_RATELIMIT_*`, `GLOBAL_TUNNEL_RATELIMIT_*`, `MAX_CONCURRENT_TRANSCODES`, and `ACCESS_LOG=1`. |
 | `0021-reddit-fixes-and-media.patch` | Omit `Authorization: undefined` on unauthenticated Reddit requests, forward `dispatcher`, unwrap crossposts, add `DASH_AUDIO_64.mp4` fallback, and support single images and galleries (`picker`). |
 | `0022-instagram-stories-highlights-hires.patch` | Add HTML profile fallback for Instagram business-account story IDs, guard missing story items, pick highest-resolution photo candidates, and support Highlights (`/stories/highlights/:id`). |
