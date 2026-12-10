@@ -1,5 +1,14 @@
 :root {
     --desktop: #008080;
+    --win-font: Tahoma, "MS Sans Serif", Arial, sans-serif;
+    /* one height for the URL field, selects and the buttons */
+    --control-h: 2.15rem;
+}
+
+/* 98.css pins every control to an 11px bitmap font, which is tiny on large and high-DPI screens.
+   Sizes here are in rem off a root that grows a little with the viewport, as on kino.peychev.uk. */
+html {
+    font-size: clamp(90%, 0.85rem + 0.2vw, 106%);
 }
 
 html, body {
@@ -12,35 +21,181 @@ body {
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 48px 16px;
+    padding: 3rem 1rem;
     box-sizing: border-box;
     min-height: 100vh;
+    font-family: var(--win-font);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: #000;
+}
+
+.title-bar,
+.window,
+button,
+input,
+label,
+legend,
+option,
+select,
+table,
+textarea,
+ul.tree-view {
+    font-family: var(--win-font);
+    font-size: 0.875rem;
+    -webkit-font-smoothing: auto;
 }
 
 #main-window {
     width: 100%;
-    max-width: 520px;
+    max-width: 40rem;
+}
+
+.title-bar {
+    padding: 0.22rem 0.3rem 0.22rem 0.4rem;
+    min-height: 1.65rem;
 }
 
 .title-bar-text {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 0.45rem;
+    line-height: 1.1;
+}
+
+.title-bar-text img {
+    width: 1.05rem;
+    height: 1.05rem;
+    flex-shrink: 0;
+}
+
+.title-bar-controls button {
+    width: 1.3rem;
+    height: 1.2rem;
+    min-width: 20px;
+    min-height: 18px;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
 }
 
 .window-body {
-    margin: 12px;
+    margin: 0.9rem;
+}
+
+.status-bar-field {
+    padding: 0.15rem 0.3rem;
+    font-size: 0.8rem;
 }
 
 #url {
     width: 100%;
     box-sizing: border-box;
-    font-size: 16px; /* stops iOS zooming into the field */
-    height: 28px;
+    height: var(--control-h);
+    padding: 0.22rem 0.55rem;
+    line-height: 1.25;
+    font-size: max(16px, 0.875rem); /* stops iOS zooming into the field */
+}
+
+/* 98.css draws the dropdown button as a fixed 17px image; this one stretches with the field */
+select {
+    height: var(--control-h);
+    padding: 0.22rem 2rem 0.22rem 0.55rem;
+    background-image:
+        url("data:image/svg+xml;charset=utf-8,%3Csvg width='9' height='5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill-rule='evenodd' clip-rule='evenodd' d='M9 0H0v1h1v1h1v1h1v1h1v1h1V4h1V3h1V2h1V1h1V0z' fill='%23000'/%3E%3C/svg%3E"),
+        linear-gradient(#000, #000),
+        linear-gradient(#000, #000),
+        linear-gradient(#808080, #808080),
+        linear-gradient(#808080, #808080),
+        linear-gradient(#dfdfdf, #dfdfdf),
+        linear-gradient(#dfdfdf, #dfdfdf),
+        linear-gradient(#fff, #fff),
+        linear-gradient(#fff, #fff),
+        linear-gradient(#c0c0c0, #c0c0c0);
+    background-position:
+        right 7px center,
+        right 2px top 2px,
+        right 2px bottom 2px,
+        right 3px top 3px,
+        right 3px bottom 3px,
+        right 3px top 2px,
+        right 21px top 2px,
+        right 4px top 3px,
+        right 20px top 3px,
+        right 2px top 2px;
+    background-size:
+        9px 5px,
+        1px calc(100% - 4px),
+        20px 1px,
+        1px calc(100% - 6px),
+        18px 1px,
+        19px 1px,
+        1px calc(100% - 5px),
+        17px 1px,
+        1px calc(100% - 7px),
+        20px calc(100% - 4px);
+    background-repeat: no-repeat;
+}
+
+select:active {
+    background-image:
+        url("data:image/svg+xml;charset=utf-8,%3Csvg width='9' height='5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill-rule='evenodd' clip-rule='evenodd' d='M9 0H0v1h1v1h1v1h1v1h1v1h1V4h1V3h1V2h1V1h1V0z' fill='%23000'/%3E%3C/svg%3E"),
+        linear-gradient(#808080, #808080),
+        linear-gradient(#808080, #808080),
+        linear-gradient(#808080, #808080),
+        linear-gradient(#808080, #808080),
+        linear-gradient(#c0c0c0, #c0c0c0);
+    background-position:
+        right 6px calc(50% + 1px),
+        right 2px top 2px,
+        right 2px bottom 2px,
+        right 21px top 2px,
+        right 2px top 2px,
+        right 2px top 2px;
+    background-size:
+        9px 5px,
+        1px calc(100% - 4px),
+        20px 1px,
+        1px calc(100% - 4px),
+        20px 1px,
+        20px calc(100% - 4px);
+    background-repeat: no-repeat;
+}
+
+.field-row-stacked * + *,
+[class^=field-row] + [class^=field-row] {
+    margin-top: 0.45rem;
+}
+
+.field-row > * + * {
+    margin-left: 0.45rem;
+}
+
+/* 98.css sizes these labels for its 11px font: a 13px line with the box pinned to the top.
+   Give them a normal line height and centre the box on the first line. */
+input[type=radio] + label,
+input[type=checkbox] + label {
+    line-height: 1.35;
+}
+
+input[type=radio] + label::before {
+    top: calc(0.675em - 6px);
+}
+
+input[type=radio]:checked + label::after {
+    top: calc(0.675em - 2px);
+}
+
+input[type=checkbox] + label::before {
+    top: calc(0.675em - 6.5px);
+}
+
+input[type=checkbox]:checked + label::after {
+    top: calc(0.675em - 3.5px);
 }
 
 fieldset {
-    margin-top: 12px;
+    margin-top: 0.9rem;
+    padding: 0.6rem 0.75rem 0.75rem;
 }
 
 .buttons {
@@ -48,8 +203,8 @@ fieldset {
     align-items: center;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 6px;
-    margin-top: 12px;
+    gap: 0.45rem;
+    margin-top: 0.9rem;
 }
 
 #save-file {
@@ -57,8 +212,9 @@ fieldset {
 }
 
 .buttons button {
-    min-width: 88px;
-    min-height: 28px;
+    min-width: 6.25rem;
+    min-height: var(--control-h);
+    padding: 0 1rem;
 }
 
 button.default {
@@ -69,15 +225,15 @@ button.default {
 #picker-list {
     max-height: 50vh;
     overflow-y: auto;
-    padding: 6px;
+    padding: 0.45rem;
     margin: 0;
 }
 
 #picker-list li {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 4px 0;
+    gap: 0.6rem;
+    padding: 0.3rem 0;
     list-style: none;
 }
 
@@ -87,8 +243,8 @@ button.default {
 
 #picker-list img,
 #picker-list .thumb-blank {
-    width: 56px;
-    height: 56px;
+    width: 4rem;
+    height: 4rem;
     object-fit: cover;
     border: 1px solid #808080;
 }
@@ -109,7 +265,7 @@ button.default {
     inset: 0;
     margin: auto;
     box-sizing: border-box;
-    width: min(380px, calc(100vw - 32px));
+    width: min(28rem, calc(100vw - 32px));
     max-height: calc(100% - 24px);
     overflow: auto;
     border: 0;
@@ -140,6 +296,6 @@ button.default {
 
 @media (max-width: 480px) {
     body {
-        padding: 16px;
+        padding: 1rem;
     }
 }
