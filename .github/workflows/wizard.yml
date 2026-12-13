@@ -1,8 +1,8 @@
 name: wizard images
 
-# Builds the images the "wizard" home server runs:
-#   ghcr.io/<owner>/cobalt-api:wizard   upstream imputnet/cobalt main + wizard/patches
-#   ghcr.io/<owner>/cobalt-page:wizard  the Win98-style page in wizard/page
+# Builds and deploys the images the "wizard" home server runs:
+#   ghcr.io/<owner>/wizard-cobalt-api:wizard   upstream imputnet/cobalt main + wizard/patches
+#   ghcr.io/<owner>/wizard-cobalt-page:wizard  the Win98-style page in wizard/page
 # Runs weekly so upstream fixes arrive without a manual merge.
 
 on:
@@ -30,6 +30,11 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      api: ${{ steps.meta.outputs.api }}
+      api_tag: ${{ steps.meta.outputs.api_tag }}
+      page: ${{ steps.meta.outputs.page }}
+      page_tag: ${{ github.sha }}
     steps:
       - name: Check out wizard files
         uses: actions/checkout@v4
@@ -54,8 +59,8 @@ jobs:
           owner=${GITHUB_REPOSITORY_OWNER,,}
           version=$(jq -r .version upstream/api/package.json)
           upstream_sha=$(git -C upstream rev-parse --short HEAD)
-          echo "api=${REGISTRY}/${owner}/cobalt-api" >> "$GITHUB_OUTPUT"
-          echo "page=${REGISTRY}/${owner}/cobalt-page" >> "$GITHUB_OUTPUT"
+          echo "api=${REGISTRY}/${owner}/wizard-cobalt-api" >> "$GITHUB_OUTPUT"
+          echo "page=${REGISTRY}/${owner}/wizard-cobalt-page" >> "$GITHUB_OUTPUT"
           echo "api_tag=${version}-${upstream_sha}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
@@ -134,3 +139,71 @@ jobs:
           docker tag "$PAGE:$GITHUB_SHA" "$PAGE:wizard"
           docker push "$API:wizard"
           docker push "$PAGE:wizard"
+
+  deploy:
+    name: Deploy to wizard
+    needs: release
+    runs-on: [self-hosted, wizard]
+    timeout-minutes: 10
+    concurrency:
+      group: cobalt-production-deploy
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://dl.peychev.uk
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Pull tested images, deploy & verify dl.peychev.uk
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_IMAGE: ${{ needs.release.outputs.api }}
+          API_TAG: ${{ needs.release.outputs.api_tag }}
+          PAGE_IMAGE: ${{ needs.release.outputs.page }}
+          PAGE_TAG: ${{ needs.release.outputs.page_tag }}
+        run: |
+          set -euo pipefail
+
+          STACK_DIR="$HOME/docker/cobalt"
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+          docker pull "${API_IMAGE}:${API_TAG}"
+          docker pull "${PAGE_IMAGE}:${PAGE_TAG}"
+
+          PREV_API=$(docker inspect -f '{{.Image}}' cobalt-api 2>/dev/null || true)
+          PREV_WEB=$(docker inspect -f '{{.Image}}' cobalt-web 2>/dev/null || true)
+          [ -n "$PREV_API" ] && docker tag "$PREV_API" "rollback/cobalt-api:pre-${API_TAG}" || true
+          [ -n "$PREV_WEB" ] && docker tag "$PREV_WEB" "rollback/cobalt-web:pre-${PAGE_TAG::7}" || true
+
+          docker tag "${API_IMAGE}:${API_TAG}" "${API_IMAGE}:wizard"
+          docker tag "${PAGE_IMAGE}:${PAGE_TAG}" "${PAGE_IMAGE}:wizard"
+          (cd "$STACK_DIR" && docker compose up -d --no-build cobalt-api cobalt-web)
+
+          healthy=false
+          for _ in $(seq 30); do
+            if curl -fsS --max-time 8 http://127.0.0.1:9021/ > /dev/null 2>&1 \
+              && curl -fsS --max-time 8 https://dl.peychev.uk/ > /dev/null 2>&1; then
+              healthy=true
+              break
+            fi
+            sleep 3
+          done
+
+          if [ "$healthy" != "true" ]; then
+            echo "Health check failed for cobalt; rolling back!" >&2
+            [ -n "$PREV_API" ] && docker tag "$PREV_API" "${API_IMAGE}:wizard" || true
+            [ -n "$PREV_WEB" ] && docker tag "$PREV_WEB" "${PAGE_IMAGE}:wizard" || true
+            (cd "$STACK_DIR" && docker compose up -d --no-build cobalt-api cobalt-web) || true
+            if [ -x /usr/local/bin/homeserver-notify ]; then
+              /usr/local/bin/homeserver-notify "Cobalt deploy FAILED ($API_TAG)" "Health check failed; rolled back to previous images." || true
+            fi
+            exit 1
+          fi
+
+          echo "dl.peychev.uk is live on api=${API_TAG} page=${PAGE_TAG::7}"
+          docker image prune -f --filter "until=168h" > /dev/null 2>&1 || true
