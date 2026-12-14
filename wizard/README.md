@@ -27,7 +27,7 @@ Architecture, patch inventory, local test commands, and release workflow for the
 | `0010-threads.patch` | Add Threads (`threads.com` and `threads.net`) support for videos, photos, GIFs, and carousels (adapted from upstream `#1558`). |
 | `0011-proxy-download-errors.patch` | Propagate upstream proxy/tunnel errors cleanly instead of silently failing downloads. |
 | `0012-api-healthcheck.patch` | Add a Docker HTTP health check to the API image. |
-| `0013-caption-download-mime.patch` | Set explicit MIME types and download headers for caption transcript responses. |
+| `0013-caption-download-mime.patch` | Switch caption `Content-Type` to `application/octet-stream` (with `Vary: Sec-Fetch-Mode`) on browser navigation requests so WebKit downloads instead of previewing text attachments. |
 | `0014-instagram-graphql-fallback.patch` | Try the Instagram web/GraphQL fallback for publicly resolved posts and continue when a response contains only a video cover. |
 | `0015-bounded-hls-size-probes.patch` | Bound HLS size probes to 1-byte range requests and weight estimates by sampled duration. |
 | `0016-start-ffmpeg-before-size-probe.patch` | Stream FFmpeg output immediately instead of blocking on slow size probes (`-1` marks unknown estimated length). |
@@ -51,10 +51,10 @@ Architecture, patch inventory, local test commands, and release workflow for the
 
 | Image | Contents | Tags |
 |---|---|---|
-| `ghcr.io/antoanbg3/cobalt-api` | Upstream `imputnet/cobalt:main` + `wizard/patches/` | `wizard`, `<version>-<upstream-sha>-<fork-sha>` |
-| `ghcr.io/antoanbg3/cobalt-page` | `wizard/page/` on `nginx:1.29-alpine` | `wizard`, `<fork-sha>` |
+| `ghcr.io/antoanbg3/wizard-cobalt-api` | Upstream `imputnet/cobalt:main` + `wizard/patches/` | `wizard`, `<version>-<upstream-sha>-<fork-sha7>` |
+| `ghcr.io/antoanbg3/wizard-cobalt-page` | `wizard/page/` on `nginx:1.29-alpine` | `wizard`, `<fork-sha>` (full 40-char SHA) |
 
-Both images are built and tested before either is pushed, and both include Docker `HEALTHCHECK` definitions. Nginx omits successful local health checks (`User-Agent: wizard-healthcheck`) from the access log.
+Both images are built and tested before either is pushed, and both include Docker `HEALTHCHECK` definitions. Nginx omits successful local health checks (`User-Agent: wizard-healthcheck`) from the access log. After publishing, a `deploy` job runs on the self-hosted `wizard` runner to roll out `cobalt-api` and `cobalt-web` to `dl.peychev.uk`, tagging the previous images under `rollback/cobalt-{api,web}:pre-*`, verifying `127.0.0.1:9021/` and `https://dl.peychev.uk/`, and rolling back automatically on failure.
 
 ### Rollback
 
@@ -69,14 +69,16 @@ docker compose pull && docker compose up -d
 Apply patches against a fresh upstream checkout:
 
 ```bash
-git clone --depth 1 https://github.com/imputnet/cobalt.git /tmp/cobalt-upstream
+git clone https://github.com/imputnet/cobalt.git /tmp/cobalt-upstream
 bash wizard/apply-patches.sh /tmp/cobalt-upstream
 ```
+
+(A full clone is required so `apply-patches.sh` can resolve base blobs if a patch falls back to `git apply --3way`.)
 
 Run the offline API and FFmpeg fixture tests inside a locally built API image (`--network none` verifies zero external provider calls):
 
 ```bash
-docker build -t cobalt-api:local /tmp/cobalt-upstream
+docker build --platform linux/amd64 -t cobalt-api:local /tmp/cobalt-upstream
 docker run --rm --platform linux/amd64 --network none \
   -e API_URL=http://127.0.0.1:9900/ -e API_PORT=9900 \
   -v "$PWD/wizard/tests/api.test.mjs:/app/fixture.test.mjs:ro" \

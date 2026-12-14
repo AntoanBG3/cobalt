@@ -5,7 +5,7 @@ Self-hosted media downloader API and lightweight Windows 98 web client, built we
 [![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). Rather than diverging from upstream history, the `wizard` branch stores a clean patch stack in `wizard/patches/`. Every push and weekly CI run checks out fresh upstream `imputnet/cobalt:main`, applies all patches, runs 50+ offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
+This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). Rather than diverging from upstream history, the `wizard` branch stores a clean patch stack in `wizard/patches/`. Every push and weekly CI run checks out fresh upstream `imputnet/cobalt:main`, applies all patches, runs 48 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
 
 ## Quickstart
 
@@ -16,7 +16,7 @@ Run the patched API and lightweight Windows 98 page together:
 ```yaml
 services:
   cobalt-api:
-    image: ghcr.io/antoanbg3/cobalt-api:wizard
+    image: ghcr.io/antoanbg3/wizard-cobalt-api:wizard
     container_name: cobalt-api
     init: true
     read_only: true
@@ -45,7 +45,7 @@ services:
       - "127.0.0.1:9000:9000"
 
   cobalt-page:
-    image: ghcr.io/antoanbg3/cobalt-page:wizard
+    image: ghcr.io/antoanbg3/wizard-cobalt-page:wizard
     container_name: cobalt-page
     restart: unless-stopped
     environment:
@@ -92,7 +92,7 @@ For local-only testing without Cloudflare Turnstile, omit `TURNSTILE_SITEKEY`, `
 
 ### Lightweight Win98 Web Client (`cobalt-page`)
 
-`ghcr.io/antoanbg3/cobalt-page:wizard` serves a static [98.css](https://github.com/jdan/98.css) downloader page on Nginx as a lightweight alternative to the Svelte frontend. At container startup, `40-wizard-config.sh` writes `API_URL` into `config.js` and generates a strict `Content-Security-Policy` header locked to that API origin and Cloudflare Turnstile.
+`ghcr.io/antoanbg3/wizard-cobalt-page:wizard` serves a static [98.css](https://github.com/jdan/98.css) downloader page on Nginx as a lightweight alternative to the Svelte frontend. At container startup, `40-wizard-config.sh` writes `API_URL` into `config.js` and generates a strict `Content-Security-Policy` header locked to that API origin and Cloudflare Turnstile.
 
 ## API Extensions
 
@@ -163,7 +163,7 @@ In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-va
 
 ## Documentation
 
-- [wizard/README.md](wizard/README.md) — Full 30-patch index, local patch application, offline/Playwright tests, and rollback guide
+- [wizard/README.md](wizard/README.md) — Full 29-patch index, local patch application, offline/Playwright tests, CI deploy, and rollback guide
 - [docs/api.md](docs/api.md) — Core cobalt HTTP API specification
 - [docs/api-env-variables.md](docs/api-env-variables.md) — Upstream API environment variables
 - [docs/run-an-instance.md](docs/run-an-instance.md) — Upstream self-hosting guide
