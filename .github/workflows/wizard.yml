@@ -206,4 +206,7 @@ jobs:
           fi
 
           echo "dl.peychev.uk is live on api=${API_TAG} page=${PAGE_TAG::7}"
+          if [ -x /usr/local/bin/homeserver-notify ]; then
+            /usr/local/bin/homeserver-notify "Cobalt deployed ($API_TAG)" "dl.peychev.uk is live on api=${API_TAG}, page=${PAGE_TAG::7}." || true
+          fi
           docker image prune -f --filter "until=168h" > /dev/null 2>&1 || true
