@@ -29,6 +29,7 @@ import loom from "./services/loom.js";
 import facebook from "./services/facebook.js";
 import bluesky from "./services/bluesky.js";
 import newgrounds from "./services/newgrounds.js";
+import threads from "./services/threads.js";
 
 let freebind;
 
@@ -49,7 +50,9 @@ export default async function({ host, patternMatch, params, authType }) {
     try {
         let r,
             isAudioOnly = params.downloadMode === "audio",
-            isAudioMuted = params.downloadMode === "mute";
+            isAudioMuted = params.downloadMode === "mute",
+            isCaptionOnly = params.downloadMode === "captions",
+            isThumbnailOnly = params.downloadMode === "thumbnail";
 
         if (!testers[host]) {
             return createResponse("error", {
@@ -62,6 +65,31 @@ export default async function({ host, patternMatch, params, authType }) {
                 context: {
                     service: friendlyServiceName(host),
                 }
+            });
+        }
+
+        if (isCaptionOnly && host !== "youtube") {
+            return createResponse("error", {
+                code: "error.api.service.captions_not_supported"
+            });
+        }
+
+        if (isThumbnailOnly && host !== "youtube") {
+            return createResponse("error", {
+                code: "error.api.link.unsupported",
+                context: {
+                    service: friendlyServiceName(host),
+                }
+            });
+        }
+
+        if (
+            params.clipStart !== undefined
+            && params.clipEnd !== undefined
+            && params.clipEnd <= params.clipStart
+        ) {
+            return createResponse("error", {
+                code: "error.api.invalid_body"
             });
         }
 
@@ -112,20 +140,28 @@ export default async function({ host, patternMatch, params, authType }) {
             case "youtube":
                 let fetchInfo = {
                     dispatcher,
-                    id: patternMatch.id.slice(0, 11),
+                    id: patternMatch.id?.slice(0, 11),
+                    clipId: patternMatch.clipId,
+                    clipStart: params.clipStart,
+                    clipEnd: params.clipEnd,
                     quality: params.videoQuality,
                     codec: params.youtubeVideoCodec,
                     container: params.youtubeVideoContainer,
                     isAudioOnly,
                     isAudioMuted,
+                    isThumbnailOnly,
+                    audioFormat: params.audioFormat,
                     dubLang: params.youtubeDubLang,
                     youtubeHLS,
                     subtitleLang,
+                    isCaptionOnly,
+                    captionLanguage: params.captionLanguage,
+                    captionFormat: params.captionFormat,
                 }
 
-                if (url.hostname === "music.youtube.com" || isAudioOnly) {
+                if (!isCaptionOnly && !isThumbnailOnly && (url.hostname === "music.youtube.com" || isAudioOnly)) {
                     fetchInfo.quality = "1080";
-                    fetchInfo.codec = "vp9";
+                    fetchInfo.codec = params.audioFormat === "m4a" ? "h264" : "vp9";
                     fetchInfo.isAudioOnly = true;
                     fetchInfo.isAudioMuted = false;
 
@@ -140,6 +176,7 @@ export default async function({ host, patternMatch, params, authType }) {
             case "reddit":
                 r = await reddit({
                     ...patternMatch,
+                    alwaysProxy: params.alwaysProxy,
                     dispatcher,
                 });
                 break;
@@ -148,11 +185,13 @@ export default async function({ host, patternMatch, params, authType }) {
                 r = await tiktok({
                     postId: patternMatch.postId,
                     shortLink: patternMatch.shortLink,
+                    ttSiteLink: patternMatch.ttSiteLink,
                     fullAudio: params.tiktokFullAudio,
                     isAudioOnly,
                     h265: params.allowH265,
                     alwaysProxy: params.alwaysProxy,
                     subtitleLang,
+                    dispatcher,
                 });
                 break;
 
@@ -160,7 +199,8 @@ export default async function({ host, patternMatch, params, authType }) {
                 r = await tumblr({
                     id: patternMatch.id,
                     user: patternMatch.user,
-                    url
+                    url,
+                    alwaysProxy: params.alwaysProxy,
                 });
                 break;
 
@@ -171,6 +211,7 @@ export default async function({ host, patternMatch, params, authType }) {
                     quality: params.videoQuality,
                     isAudioOnly,
                     subtitleLang,
+                    dispatcher,
                 });
                 break;
 
@@ -195,7 +236,8 @@ export default async function({ host, patternMatch, params, authType }) {
             case "pinterest":
                 r = await pinterest({
                     id: patternMatch.id,
-                    shortLink: patternMatch.shortLink || false
+                    shortLink: patternMatch.shortLink || false,
+                    dispatcher,
                 });
                 break;
 
@@ -210,8 +252,10 @@ export default async function({ host, patternMatch, params, authType }) {
             case "twitch":
                 r = await twitch({
                     clipId: patternMatch.clip || false,
+                    vodId: patternMatch.vodId || false,
                     quality: params.videoQuality,
                     isAudioOnly,
+                    dispatcher,
                 });
                 break;
 
@@ -227,7 +271,11 @@ export default async function({ host, patternMatch, params, authType }) {
                 break;
 
             case "dailymotion":
-                r = await dailymotion(patternMatch);
+                r = await dailymotion({
+                    ...patternMatch,
+                    isAudioOnly,
+                    dispatcher,
+                });
                 break;
 
             case "snapchat":
@@ -266,6 +314,14 @@ export default async function({ host, patternMatch, params, authType }) {
                 });
                 break;
 
+            case "threads":
+                r = await threads({
+                    ...patternMatch,
+                    alwaysProxy: params.alwaysProxy,
+                    dispatcher,
+                });
+                break;
+
             default:
                 return createResponse("error", {
                     code: "error.api.service.unsupported"
@@ -284,7 +340,7 @@ export default async function({ host, patternMatch, params, authType }) {
         }
 
         if (r.error) {
-            let context;
+            let context = r.context;
             switch(r.error) {
                 case "content.too_long":
                     context = {
@@ -331,6 +387,8 @@ export default async function({ host, patternMatch, params, authType }) {
             audioBitrate: params.audioBitrate,
             alwaysProxy: params.alwaysProxy || localProcessing === "forced",
             localProcessing,
+            clipStart: params.clipStart ?? r.clipStart,
+            clipEnd: params.clipEnd ?? r.clipEnd,
         })
     } catch {
         return createResponse("error", {

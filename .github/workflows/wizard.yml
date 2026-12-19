@@ -1,16 +1,13 @@
 name: wizard images
 
 # Builds and deploys the images the "wizard" home server runs:
-#   ghcr.io/<owner>/wizard-cobalt-api:wizard   upstream imputnet/cobalt main + wizard/patches
+#   ghcr.io/<owner>/wizard-cobalt-api:wizard   cobalt api from this fork
 #   ghcr.io/<owner>/wizard-cobalt-page:wizard  the Win98-style page in wizard/page
-# Runs weekly so upstream fixes arrive without a manual merge.
+# Fetches and merges upstream imputnet/cobalt main weekly so upstream fixes arrive without a manual merge.
 
 on:
   push:
     branches: [wizard]
-    paths:
-      - "wizard/**"
-      - ".github/workflows/wizard.yml"
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -21,60 +18,70 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  UPSTREAM: imputnet/cobalt
+  UPSTREAM: https://github.com/imputnet/cobalt.git
   UPSTREAM_REF: main
 
 jobs:
   release:
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       packages: write
     outputs:
       api: ${{ steps.meta.outputs.api }}
       api_tag: ${{ steps.meta.outputs.api_tag }}
       page: ${{ steps.meta.outputs.page }}
-      page_tag: ${{ github.sha }}
+      page_tag: ${{ steps.meta.outputs.page_tag }}
     steps:
-      - name: Check out wizard files
+      - name: Check out repository
         uses: actions/checkout@v4
         with:
-          path: fork
-
-      - name: Check out upstream cobalt
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.UPSTREAM }}
-          ref: ${{ env.UPSTREAM_REF }}
-          path: upstream
-          # Full history: apply-patches.sh falls back to a 3-way merge, which needs the blobs a patch was made against.
           fetch-depth: 0
 
-      - name: Apply wizard patches
-        run: bash fork/wizard/apply-patches.sh upstream
+      - name: Merge upstream
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM" "$UPSTREAM_REF"
+          before=$(git rev-parse HEAD)
+          if ! git merge --no-edit FETCH_HEAD; then
+            git merge --abort
+            echo "::error::upstream $UPSTREAM_REF no longer merges cleanly into wizard"
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "$before" ]; then
+            echo "merged upstream $(git rev-parse --short FETCH_HEAD)"
+            # GITHUB_TOKEN may not push commits that touch .github/workflows, so the
+            # image is built from the merge either way and the branch catches up later
+            git push origin HEAD:wizard || echo "::warning::could not push the merge to wizard; run git merge upstream/main locally and push"
+          fi
+          echo "upstream=$(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Image tags
         id: meta
         run: |
           owner=${GITHUB_REPOSITORY_OWNER,,}
-          version=$(jq -r .version upstream/api/package.json)
-          upstream_sha=$(git -C upstream rev-parse --short HEAD)
+          version=$(jq -r .version api/package.json)
+          head=${{ steps.merge.outputs.head }}
           echo "api=${REGISTRY}/${owner}/wizard-cobalt-api" >> "$GITHUB_OUTPUT"
           echo "page=${REGISTRY}/${owner}/wizard-cobalt-page" >> "$GITHUB_OUTPUT"
-          echo "api_tag=${version}-${upstream_sha}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "api_tag=${version}-${{ steps.merge.outputs.upstream }}-${head:0:7}" >> "$GITHUB_OUTPUT"
+          echo "page_tag=${head}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Build API candidate
         uses: docker/build-push-action@v6
         with:
-          context: upstream
+          context: .
           platforms: linux/amd64
           load: true
           tags: ${{ steps.meta.outputs.api }}:${{ steps.meta.outputs.api_tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=cobalt api (upstream ${{ env.UPSTREAM_REF }} + wizard patches)
+            org.opencontainers.image.description=cobalt api (upstream ${{ env.UPSTREAM_REF }} merged into the wizard fork)
             org.opencontainers.image.licenses=AGPL-3.0
           cache-from: type=gha,scope=api
           cache-to: type=gha,scope=api,mode=max
@@ -82,11 +89,11 @@ jobs:
       - name: Build page candidate
         uses: docker/build-push-action@v6
         with:
-          context: fork
-          file: fork/wizard/page.Dockerfile
+          context: .
+          file: wizard/page.Dockerfile
           platforms: linux/amd64
           load: true
-          tags: ${{ steps.meta.outputs.page }}:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.page }}:${{ steps.meta.outputs.page_tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=Win98-style downloader page for a cobalt api
@@ -99,7 +106,7 @@ jobs:
         run: |
           docker run --rm --network none \
             -e API_URL=http://127.0.0.1:9900/ -e API_PORT=9900 \
-            -v "$PWD/fork/wizard/tests/api.test.mjs:/app/fixture.test.mjs:ro" \
+            -v "$PWD/wizard/tests/api.test.mjs:/app/fixture.test.mjs:ro" \
             "$API_IMAGE" sh -c 'node --test --test-force-exit fixture.test.mjs src/processing/helpers/tests/captions.test.js test/*.test.js'
 
       - uses: actions/setup-node@v4
@@ -108,7 +115,7 @@ jobs:
 
       - name: Test page candidate
         env:
-          PAGE_IMAGE: ${{ steps.meta.outputs.page }}:${{ github.sha }}
+          PAGE_IMAGE: ${{ steps.meta.outputs.page }}:${{ steps.meta.outputs.page_tag }}
         run: |
           npm install --prefix "$RUNNER_TEMP/wizard-tests" --no-audit --no-fund playwright-core@1.63.0
           "$RUNNER_TEMP/wizard-tests/node_modules/.bin/playwright-core" install --with-deps chromium webkit
@@ -118,8 +125,8 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 1 --max-time 2 \
             http://127.0.0.1:9910/ -o /dev/null
           export NODE_PATH="$RUNNER_TEMP/wizard-tests/node_modules"
-          node --test fork/wizard/tests/page.test.cjs
-          WIZARD_WEBKIT=1 node --test fork/wizard/tests/page.test.cjs
+          node --test wizard/tests/page.test.cjs
+          WIZARD_WEBKIT=1 node --test wizard/tests/page.test.cjs
 
       - uses: docker/login-action@v3
         with:
@@ -132,11 +139,12 @@ jobs:
           API: ${{ steps.meta.outputs.api }}
           API_TAG: ${{ steps.meta.outputs.api_tag }}
           PAGE: ${{ steps.meta.outputs.page }}
+          PAGE_TAG: ${{ steps.meta.outputs.page_tag }}
         run: |
           docker push "$API:$API_TAG"
-          docker push "$PAGE:$GITHUB_SHA"
+          docker push "$PAGE:$PAGE_TAG"
           docker tag "$API:$API_TAG" "$API:wizard"
-          docker tag "$PAGE:$GITHUB_SHA" "$PAGE:wizard"
+          docker tag "$PAGE:$PAGE_TAG" "$PAGE:wizard"
           docker push "$API:wizard"
           docker push "$PAGE:wizard"
 

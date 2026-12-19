@@ -1,7 +1,7 @@
 import UrlPattern from "url-pattern";
 
-export const audioIgnore = new Set(["vk", "ok", "loom"]);
-export const hlsExceptions = new Set(["dailymotion", "vimeo", "rutube", "bsky", "youtube"]);
+export const audioIgnore = new Set(["vk", "ok"]);
+export const hlsExceptions = new Set(["dailymotion", "vimeo", "rutube", "bsky", "youtube", "twitch"]);
 
 export const services = {
     bilibili: {
@@ -29,7 +29,9 @@ export const services = {
             ":username/videos/:caption/:id",
             ":username/videos/:id",
             "reel/:id",
-            "share/:shareType/:id"
+            "share/:shareType/:id",
+            "photo?fbid=:photoId",
+            "photo.php?fbid=:photoId"
         ],
         subdomains: ["web", "m"],
         altDomains: ["fb.watch"],
@@ -40,6 +42,7 @@ export const services = {
             "tv/:postId",
             "reel/:postId",
             "reels/:postId",
+            "stories/highlights/:highlightId",
             "stories/:username/:storyId",
 
             /*
@@ -55,6 +58,9 @@ export const services = {
 
             ":username/p/:postId",
             ":username/reel/:postId",
+
+            "_u/:profileUsername",
+            ":profileUsername",
         ],
         altDomains: ["ddinstagram.com"],
     },
@@ -143,16 +149,25 @@ export const services = {
             "s/:id"
         ],
     },
+    threads: {
+        patterns: [
+            "@:user/post/:postId",
+            "@:user/post/:postId/media"
+        ],
+        altDomains: ["threads.net"],
+    },
     tiktok: {
         patterns: [
             ":user/video/:postId",
             "i18n/share/video/:postId",
+            "_ttsite/:ttSiteLink",
             ":shortLink",
             "t/:shortLink",
             ":user/photo/:postId",
             "v/:postId.html"
         ],
         subdomains: ["vt", "vm", "m", "t", "pro"],
+        altDomains: ["tt.site"],
     },
     tumblr: {
         patterns: [
@@ -164,7 +179,7 @@ export const services = {
         subdomains: "*",
     },
     twitch: {
-        patterns: [":channel/clip/:clip"],
+        patterns: [":channel/clip/:clip", "videos/:vodId"],
         tld: "tv",
         subdomains: ["clips", "www", "m"],
     },
@@ -210,7 +225,8 @@ export const services = {
             "watch?v=:id",
             "embed/:id",
             "watch/:id",
-            "v/:id"
+            "v/:id",
+            "clip/:clipId"
         ],
         subdomains: ["music", "m"],
     }

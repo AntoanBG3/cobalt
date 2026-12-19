@@ -44,8 +44,10 @@ export function getHeaders(service) {
 }
 
 export function pipe(from, to, done) {
-    from.on('error', done)
-        .on('close', done);
+    from.on('error', error => {
+        if (to.headersSent && !to.writableEnded) to.destroy();
+        done(error);
+    }).on('close', done);
 
     to.on('error', done)
       .on('close', done);
@@ -53,7 +55,7 @@ export function pipe(from, to, done) {
     from.pipe(to);
 }
 
-export async function estimateTunnelLength(streamInfo, multiplier = 1.1) {
+export async function estimateTunnelLength(streamInfo, multiplier = 1.1, signal) {
     let urls = streamInfo.urls;
     if (!Array.isArray(urls)) {
         urls = [ urls ];
@@ -63,7 +65,7 @@ export async function estimateTunnelLength(streamInfo, multiplier = 1.1) {
     if (internalTunnels.some(t => !t))
         return -1;
 
-    const sizes = await Promise.all(internalTunnels.map(probeInternalTunnel));
+    const sizes = await Promise.all(internalTunnels.map(tunnel => probeInternalTunnel(tunnel, signal)));
     const estimatedSize = sizes.reduce(
         // if one of the sizes is missing, let's just make a very
         // bold guess that it's the same size as the existing one
@@ -81,6 +83,10 @@ export async function estimateTunnelLength(streamInfo, multiplier = 1.1) {
 export function estimateAudioMultiplier(streamInfo) {
     if (streamInfo.audioFormat === 'wav') {
         return 1411 / 128;
+    }
+
+    if (streamInfo.audioFormat === 'flac') {
+        return 900 / 128;
     }
 
     if (streamInfo.audioCopy) {

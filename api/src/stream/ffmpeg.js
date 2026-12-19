@@ -1,11 +1,13 @@
 import ffmpeg from "ffmpeg-static";
 import { spawn } from "child_process";
+import { once } from "node:events";
+import { pipeline } from "node:stream/promises";
 import { create as contentDisposition } from "content-disposition-header";
 
 import { env } from "../config.js";
 import { destroyInternalStream } from "./manage.js";
 import { hlsExceptions } from "../processing/service-config.js";
-import { closeResponse, pipe, estimateTunnelLength, estimateAudioMultiplier } from "./shared.js";
+import { closeResponse, estimateTunnelLength, estimateAudioMultiplier } from "./shared.js";
 
 const metadataTags = new Set([
     "album",
@@ -39,12 +41,10 @@ const convertMetadataToFFmpeg = (metadata) => {
 }
 
 const killProcess = (p) => {
-    p?.kill('SIGTERM'); // ask the process to terminate itself gracefully
-
-    setTimeout(() => {
-        if (p?.exitCode === null)
-            p?.kill('SIGKILL'); // brutally murder the process if it didn't quit
-    }, 5000);
+    if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
+    p.kill('SIGTERM');
+    const timer = setTimeout(() => p.kill('SIGKILL'), 5000).unref();
+    p.once('exit', () => clearTimeout(timer));
 }
 
 const getCommand = (args) => {
@@ -57,11 +57,28 @@ const getCommand = (args) => {
 const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
     let process;
     const urls = Array.isArray(streamInfo.urls) ? streamInfo.urls : [streamInfo.urls];
-    const shutdown = () => (
-        killProcess(process),
-        closeResponse(res),
-        urls.map(destroyInternalStream)
-    );
+    const probe = new AbortController();
+    let stopped = false;
+    const finish = (success = false) => {
+        if (stopped) return;
+        stopped = true;
+        probe.abort();
+        killProcess(process);
+        urls.forEach(destroyInternalStream);
+
+        if (res.destroyed) return;
+        if (!res.headersSent) {
+            res.removeHeader('Content-Disposition');
+            res.removeHeader('Estimated-Content-Length');
+            closeResponse(res);
+        } else if (success) {
+            res.end();
+        } else {
+            res.destroy();
+        }
+    };
+    if (res.destroyed) return finish();
+    res.once('close', () => finish());
 
     try {
         const args = [
@@ -77,29 +94,55 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
             ],
         });
 
+        const exitCode = once(process, 'close').then(([code]) => code, () => -1);
         const [,,, muxOutput] = process.stdio;
 
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('Content-Disposition', contentDisposition(streamInfo.filename));
 
-        res.setHeader(
-            'Estimated-Content-Length',
-            await estimateTunnelLength(streamInfo, estimateMultiplier)
-        );
+        // Progress estimates are optional. Start streaming if the output is
+        // ready first, and cancel any outstanding size requests.
+        const { signal } = probe;
+        const estimatedLength = await Promise.race([
+            estimateTunnelLength(streamInfo, estimateMultiplier, signal).catch(() => -1),
+            once(muxOutput, 'readable', { signal }).then(() => -1),
+            exitCode.then(() => -1),
+        ]);
+        probe.abort();
 
-        pipe(muxOutput, res, shutdown);
+        if (stopped) return;
+        res.setHeader('Estimated-Content-Length', estimatedLength);
 
-        process.on('close', shutdown);
-        res.on('finish', shutdown);
+        // Drain queued output before ending the HTTP response, but only mark
+        // the download complete if the renderer exits successfully.
+        const [code] = await Promise.all([exitCode, pipeline(muxOutput, res, { end: false })]);
+        finish(code === 0);
     } catch {
-        shutdown();
+        finish();
     }
 }
+
+const getClipStart = (streamInfo) =>
+    typeof streamInfo.clipStart === 'number' && Number.isFinite(streamInfo.clipStart) && streamInfo.clipStart > 0
+        ? streamInfo.clipStart
+        : undefined;
+
+const getClipDuration = (streamInfo) => {
+    if (typeof streamInfo.clipEnd !== 'number' || !Number.isFinite(streamInfo.clipEnd)) return;
+    const start = getClipStart(streamInfo) || 0;
+    const duration = streamInfo.clipEnd - start;
+    return duration > 0 ? duration : undefined;
+};
 
 const remux = async (streamInfo, res) => {
     const format = streamInfo.filename.split('.').pop();
     const urls = Array.isArray(streamInfo.urls) ? streamInfo.urls : [streamInfo.urls];
-    const args = urls.flatMap(url => ['-i', url]);
+    const clipStart = getClipStart(streamInfo);
+    const clipDuration = getClipDuration(streamInfo);
+    const args = urls.flatMap(url => [
+        ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
+        '-i', url,
+    ]);
 
     // if the stream type is merge, we expect two URLs
     if (streamInfo.type === 'merge' && urls.length !== 2) {
@@ -122,7 +165,7 @@ const remux = async (streamInfo, res) => {
     } else {
         args.push(
             '-map', '0:v:0',
-            '-map', '0:a:0'
+            '-map', '0:a:0?'
         );
     }
 
@@ -147,32 +190,54 @@ const remux = async (streamInfo, res) => {
         args.push(...convertMetadataToFFmpeg(streamInfo.metadata));
     }
 
+    if (clipDuration !== undefined) {
+        args.push('-t', String(clipDuration));
+    }
+    if (clipStart !== undefined || clipDuration !== undefined) {
+        args.push('-avoid_negative_ts', 'make_zero');
+    }
+
     args.push('-f', format === 'mkv' ? 'matroska' : format, 'pipe:3');
 
     await render(res, streamInfo, args);
 }
 
 const convertAudio = async (streamInfo, res) => {
+    const isLossless = streamInfo.audioFormat === 'wav' || streamInfo.audioFormat === 'flac';
+    const clipStart = getClipStart(streamInfo);
+    const clipDuration = getClipDuration(streamInfo);
     const args = [
+        ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
         '-i', streamInfo.urls,
         '-vn',
-        ...(streamInfo.audioCopy ? ['-c:a', 'copy'] : ['-b:a', `${streamInfo.audioBitrate}k`]),
+        ...(streamInfo.audioCopy
+            ? ['-c:a', 'copy']
+            : isLossless
+                ? []
+                : ['-b:a', `${streamInfo.audioBitrate}k`]),
     ];
 
     if (streamInfo.audioFormat === 'mp3' && streamInfo.audioBitrate === '8') {
         args.push('-ar', '12000');
     }
 
-    if (streamInfo.audioFormat === 'opus') {
+    if (streamInfo.audioFormat === 'opus' && !streamInfo.audioCopy) {
         args.push('-vbr', 'off');
     }
 
-    if (streamInfo.audioFormat === 'mp4a') {
-        args.push('-movflags', 'frag_keyframe+empty_moov');
+    // the ipod muxer can't write to a pipe without fragmenting. on long
+    // audio-only input, frag_keyframe output doesn't decode cleanly,
+    // so fragment by duration (1s) instead
+    if (streamInfo.audioFormat === 'm4a') {
+        args.push('-movflags', 'empty_moov', '-frag_duration', '1000000');
     }
 
     if (streamInfo.metadata) {
         args.push(...convertMetadataToFFmpeg(streamInfo.metadata));
+    }
+
+    if (clipDuration !== undefined) {
+        args.push('-t', String(clipDuration));
     }
 
     args.push(
@@ -190,13 +255,17 @@ const convertAudio = async (streamInfo, res) => {
 }
 
 const convertGif = async (streamInfo, res) => {
+    const clipStart = getClipStart(streamInfo);
+    const clipDuration = getClipDuration(streamInfo);
     const args = [
+        ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
         '-i', streamInfo.urls,
 
         '-vf',
         'scale=-1:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse',
         '-loop', '0',
 
+        ...(clipDuration !== undefined ? ['-t', String(clipDuration)] : []),
         '-f', 'gif', 'pipe:3',
     ];
 

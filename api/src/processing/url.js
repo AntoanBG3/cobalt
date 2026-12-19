@@ -111,6 +111,20 @@ function aliasURL(url) {
                 url = new URL(`https://www.reddit.com/video/${parts[1]}`);
             }
             break;
+
+        case "threads":
+            /* the threads service is keyed on the .com tld; rewrite the
+            ** legacy threads.net domain so those links resolve too. */
+            if (host.tld === 'net') {
+                url = new URL(`https://www.threads.com${url.pathname}${url.search}`);
+            }
+            break;
+
+        case "tt":
+            if (url.hostname === 'tt.site' && parts.length >= 2 && parts[1]) {
+                url = new URL(`https://tiktok.com/_ttsite/${encodeURIComponent(parts[1])}`);
+            }
+            break;
     }
 
     return url;
@@ -139,6 +153,11 @@ function cleanURL(url) {
         case "youtube":
             if (url.searchParams.get('v')) {
                 limitQuery('v');
+            }
+            break;
+        case "facebook":
+            if (url.searchParams.get('fbid')) {
+                limitQuery('fbid');
             }
             break;
         case "bilibili":

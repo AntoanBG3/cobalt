@@ -16,7 +16,7 @@ import { createStore } from "../store/redis-ratelimit.js";
 import { randomizeCiphers } from "../misc/randomize-ciphers.js";
 import { verifyTurnstileToken } from "../security/turnstile.js";
 import { friendlyServiceName } from "../processing/service-alias.js";
-import { verifyStream } from "../stream/manage.js";
+import { verifyStream, destroyInternalStream } from "../stream/manage.js";
 import { createResponse, normalizeRequest, getIP } from "../processing/request.js";
 import { setupTunnelHandler } from "./itunnel.js";
 
@@ -40,9 +40,12 @@ const corsConfig = env.corsWildcard ? {} : {
 }
 
 const fail = (res, code, context) => {
+    if (res.req) res.req._logError = code;
     const { status, body } = createResponse("error", { code, context });
     res.status(status).json(body);
 }
+
+const transcodeTypes = new Set(['merge', 'remux', 'mute', 'audio', 'gif']);
 
 export const runAPI = async (express, app, __dirname, isPrimary = true) => {
     const startTime = new Date();
@@ -65,7 +68,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
 
     const serverInfo = getServerInfo();
 
-    const handleRateExceeded = (_, res) => {
+    const handleRateExceeded = (req, res) => {
+        req._logError = "error.api.rate_exceeded";
         const { body } = createResponse("error", {
             code: "error.api.rate_exceeded",
             context: {
@@ -97,6 +101,26 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         handler: handleRateExceeded
     });
 
+    const globalApiLimiter = rateLimit({
+        windowMs: env.globalRateLimitWindow * 1000,
+        limit: () => env.globalRateLimitMax,
+        standardHeaders: false,
+        legacyHeaders: false,
+        skip: (req) => !env.globalRateLimitMax || req.authType === "key",
+        keyGenerator: () => "global",
+        store: await createStore('global_api'),
+        handler: (req, res) => {
+            req._logError = "error.api.rate_exceeded.global";
+            const { body } = createResponse("error", {
+                code: "error.api.rate_exceeded",
+                context: {
+                    limit: env.globalRateLimitWindow
+                }
+            });
+            return res.status(429).json(body);
+        }
+    });
+
     const apiTunnelLimiter = rateLimit({
         windowMs: env.tunnelRateLimitWindow * 1000,
         limit: env.tunnelRateLimitMax,
@@ -104,12 +128,60 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         legacyHeaders: false,
         keyGenerator: req => keyGenerator(req),
         store: await createStore('tunnel'),
-        handler: (_, res) => {
+        handler: (req, res) => {
+            req._logError = "error.api.rate_exceeded";
             return res.sendStatus(429);
         }
     });
 
+    const globalTunnelLimiter = rateLimit({
+        windowMs: env.globalTunnelRateLimitWindow * 1000,
+        limit: () => env.globalTunnelRateLimitMax,
+        standardHeaders: false,
+        legacyHeaders: false,
+        skip: () => !env.globalTunnelRateLimitMax,
+        keyGenerator: () => "global",
+        store: await createStore('global_tunnel'),
+        handler: (req, res) => {
+            req._logError = "error.api.rate_exceeded.global";
+            return res.sendStatus(429);
+        }
+    });
+
+    let activeTranscodes = 0;
+
     app.set('trust proxy', ['loopback', 'uniquelocal']);
+
+    if (env.accessLog) {
+        app.use((req, res, next) => {
+            const startedAt = Date.now();
+            res.on('finish', () => {
+                let ip = 'unknown';
+                let ipTag = 'unknown';
+                try {
+                    ip = getIP(req);
+                    ipTag = hashHmac(ip, 'rate').toString('base64url').slice(0, 8);
+                } catch {}
+                if (req.method === 'GET' && req.path === '/' && (ip === '127.0.0.1' || ip === '::1')) {
+                    return;
+                }
+                const parts = [
+                    '[access]',
+                    new Date().toISOString(),
+                    req.method,
+                    req.path,
+                    res.statusCode,
+                    `${Date.now() - startedAt}ms`,
+                    `ip=${ipTag}`,
+                    `auth=${req.authType || 'none'}`,
+                ];
+                if (req._logService) parts.push(`svc=${req._logService}`);
+                if (req._logError) parts.push(`err=${req._logError}`);
+                console.log(parts.join(' '));
+            });
+            next();
+        });
+    }
 
     app.use('/', cors({
         methods: ['GET', 'POST'],
@@ -184,7 +256,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
                 return fail(res, "error.api.auth.jwt.invalid");
             }
 
-            req.rateLimitKey = hashHmac(token, 'rate');
+            // Leave req.rateLimitKey unset so apiLimiter keys by stringified
+            // IP hash instead of a raw Buffer or per-JWT token.
             req.authType = "session";
         } catch {
             return fail(res, "error.api.generic");
@@ -192,7 +265,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         next();
     });
 
-    app.post('/', apiLimiter);
+    app.post('/', apiLimiter, globalApiLimiter);
     app.use('/', express.json({ limit: 1024 }));
 
     app.use('/', (err, _, res, next) => {
@@ -262,6 +335,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
             return fail(res, `error.api.${parsed.error}`, context);
         }
 
+        req._logService = parsed.host;
+
         try {
             const result = await match({
                 host: parsed.host,
@@ -270,6 +345,9 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
                 authType: req.authType ?? "none",
             });
 
+            if (result.body?.status === "error") {
+                req._logError = result.body?.error?.code;
+            }
             res.status(result.status).json(result.body);
         } catch {
             fail(res, "error.api.generic");
@@ -285,7 +363,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         ...corsConfig,
     }));
 
-    app.get('/tunnel', apiTunnelLimiter, async (req, res) => {
+    app.get('/tunnel', apiTunnelLimiter, globalTunnelLimiter, async (req, res) => {
         const id = String(req.query.id);
         const exp = String(req.query.exp);
         const sig = String(req.query.sig);
@@ -307,6 +385,34 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         const streamInfo = await verifyStream(id, sig, exp, sec, iv);
         if (!streamInfo?.service) {
             return res.status(streamInfo.status).end();
+        }
+
+        req._logService = streamInfo.service;
+
+        const isTranscode = transcodeTypes.has(streamInfo.type);
+        if (isTranscode && env.maxConcurrentTranscodes > 0) {
+            if (activeTranscodes >= env.maxConcurrentTranscodes) {
+                [streamInfo.urls].flat().forEach(destroyInternalStream);
+                if (streamInfo.subtitles) destroyInternalStream(streamInfo.subtitles);
+                req._logError = "error.api.capacity";
+                return res.sendStatus(503);
+            }
+
+            activeTranscodes++;
+            let released = false;
+            const release = () => {
+                if (released) return;
+                released = true;
+                activeTranscodes = Math.max(0, activeTranscodes - 1);
+            };
+            res.once('close', release);
+            res.once('finish', release);
+            if (res.destroyed || res.writableEnded) {
+                release();
+                [streamInfo.urls].flat().forEach(destroyInternalStream);
+                if (streamInfo.subtitles) destroyInternalStream(streamInfo.subtitles);
+                return;
+            }
         }
 
         if (streamInfo.type === 'proxy') {

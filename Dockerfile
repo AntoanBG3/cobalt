@@ -23,4 +23,6 @@ COPY --from=build --chown=node:node /app/.git /app/.git
 USER node
 
 EXPOSE 9000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD wget -q -O /dev/null "http://127.0.0.1:${API_PORT:-9000}/" || exit 1
 CMD [ "node", "src/cobalt" ]

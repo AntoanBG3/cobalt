@@ -4,9 +4,15 @@ import ivm from "isolated-vm";
 import { fetch, Request } from "undici";
 import { Innertube, Platform, Session } from "youtubei.js";
 
-import { env } from "../../config.js";
+import { env, genericUserAgent } from "../../config.js";
 import { getCookie } from "../cookie/manager.js";
 import { getYouTubeSession } from "../helpers/youtube-session.js";
+import {
+    captionSegmentResources,
+    createCaptionResponse,
+    selectCaptionTrack,
+    captionSelectionError,
+} from "../helpers/captions.js";
 
 // https://github.com/LuanRT/YouTube.js/pull/1052
 Platform.shim.eval = async (data) => {
@@ -23,7 +29,6 @@ Platform.shim.eval = async (data) => {
 }
 
 const PLAYER_REFRESH_PERIOD = 1000 * 60 * 15; // ms
-
 let innertube, lastRefreshedAt;
 
 const codecList = {
@@ -57,7 +62,10 @@ const hlsCodecList = {
     }
 }
 
-const clientsWithNoCipher = ['IOS', 'ANDROID', 'YTSTUDIO_ANDROID', 'YTMUSIC_ANDROID'];
+const clientsWithNoCipher = [
+    'IOS', 'ANDROID', 'ANDROID_VR', 'VISIONOS',
+    'YTSTUDIO_ANDROID', 'YTMUSIC_ANDROID'
+];
 
 const videoQualities = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
 
@@ -110,13 +118,13 @@ const cloneInnertube = async (customFetch, useSession) => {
     return yt;
 }
 
-const getHlsVariants = async (hlsManifest, dispatcher) => {
+const getHlsVariants = async (hlsManifest, dispatcher, signal) => {
     if (!hlsManifest) {
         return { error: "youtube.no_hls_streams" };
     }
 
     const fetchedHlsManifest =
-        await fetch(hlsManifest, { dispatcher })
+        await fetch(hlsManifest, { dispatcher, signal })
             .then(r => r.status === 200 ? r.text() : undefined)
             .catch(() => {});
 
@@ -135,12 +143,14 @@ const getHlsVariants = async (hlsManifest, dispatcher) => {
     return variants;
 }
 
-const getSubtitles = async (info, dispatcher, subtitleLang) => {
-    const preferredCap = info.captions.caption_tracks.find(caption =>
-        caption.kind !== 'asr' && caption.language_code.startsWith(subtitleLang)
-    );
+const captionTracks = info => (info.captions?.caption_tracks || []).map(track => ({
+    url: track.base_url,
+    language: track.language_code,
+    automatic: track.kind === "asr",
+}));
 
-    const captionsUrl = preferredCap?.base_url;
+const getSubtitles = async (info, dispatcher, preferredCap, allSegments = false) => {
+    const captionsUrl = preferredCap?.url;
     if (!captionsUrl) return;
 
     if (!captionsUrl.includes("exp=xpe")) {
@@ -149,7 +159,7 @@ const getSubtitles = async (info, dispatcher, subtitleLang) => {
 
         return {
             url: url.toString(),
-            language: preferredCap.language_code,
+            language: preferredCap.language,
         }
     }
 
@@ -157,9 +167,11 @@ const getSubtitles = async (info, dispatcher, subtitleLang) => {
     // locked down and can't be accessed without a yummy potoken,
     // so instead we just use subtitles from HLS
 
+    const signal = allSegments ? AbortSignal.timeout(10000) : undefined;
     const hlsVariants = await getHlsVariants(
-        info.streaming_data.hls_manifest_url,
-        dispatcher
+        info.streaming_data?.hls_manifest_url,
+        dispatcher,
+        signal
     );
     if (hlsVariants?.error) return;
 
@@ -167,27 +179,99 @@ const getSubtitles = async (info, dispatcher, subtitleLang) => {
     const hlsSubtitles = hlsVariants[0]?.subtitles;
     if (!hlsSubtitles?.length) return;
 
-    const preferredHls = hlsSubtitles.find(
-        subtitle => subtitle.language.startsWith(subtitleLang)
+    const preferredHls = selectCaptionTrack(
+        hlsSubtitles.map(subtitle => ({ ...subtitle, url: subtitle.uri })),
+        preferredCap.language
     );
 
     if (!preferredHls) return;
 
+    const playlistURL = new URL(preferredHls.uri, info.streaming_data.hls_manifest_url).toString();
     const fetchedHlsSubs =
-        await fetch(preferredHls.uri, { dispatcher })
+        await fetch(playlistURL, { dispatcher, signal })
             .then(r => r.status === 200 ? r.text() : undefined)
             .catch(() => {});
 
+    if (!fetchedHlsSubs) return;
     const parsedSubs = HLS.parse(fetchedHlsSubs);
-    if (!parsedSubs) return;
+    if (!parsedSubs?.segments?.length || (allSegments && parsedSubs.segments.length > 512)) return;
+    const urls = allSegments
+        ? captionSegmentResources(parsedSubs.segments, playlistURL)
+        : new URL(parsedSubs.segments[0].uri, playlistURL).toString();
 
     return {
-        url: parsedSubs.segments[0]?.uri,
+        url: urls,
         language: preferredHls.language,
     }
 }
 
+const resolveYouTubeClip = async (clipId, dispatcher) => {
+    const html = await globalThis.fetch(`https://www.youtube.com/clip/${encodeURIComponent(clipId)}`, {
+        dispatcher,
+        headers: {
+            "user-agent": genericUserAgent,
+            "accept-language": "en-US,en;q=0.9",
+        },
+    }).then(r => r.status === 200 ? r.text() : undefined).catch(() => {});
+
+    if (!html) return;
+
+    const clipConfigMatch = html.match(/"clipConfig"\s*:\s*(\{[^}]+\})/);
+    let clipConfig;
+    try {
+        clipConfig = clipConfigMatch && JSON.parse(clipConfigMatch[1]);
+    } catch {}
+
+    const startMs = Number(clipConfig?.startTimeMs);
+    const endMs = Number(clipConfig?.endTimeMs);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return;
+
+    const videoId = html.match(/"currentVideoEndpoint"\s*:\s*\{[^}]*"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/)?.[1]
+        || html.match(/"videoDetails"\s*:\s*\{[^}]*"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/)?.[1]
+        || html.match(/"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"/)?.[1];
+
+    if (!videoId) return;
+
+    return {
+        videoId,
+        clipStart: startMs / 1000,
+        clipEnd: endMs / 1000,
+    };
+}
+
 export default async function (o) {
+    if (o.clipId && !o.id) {
+        const resolved = await resolveYouTubeClip(o.clipId, o.dispatcher);
+        if (!resolved) return { error: "fetch.fail" };
+        o = {
+            ...o,
+            id: resolved.videoId,
+            clipStart: o.clipStart ?? resolved.clipStart,
+            clipEnd: o.clipEnd ?? resolved.clipEnd,
+        };
+    }
+
+    if (o.isThumbnailOnly) {
+        const candidates = [
+            `https://i.ytimg.com/vi/${o.id}/maxresdefault.jpg`,
+            `https://i.ytimg.com/vi/${o.id}/sddefault.jpg`,
+            `https://i.ytimg.com/vi/${o.id}/hqdefault.jpg`,
+        ];
+        for (const candidate of candidates) {
+            const ok = await globalThis.fetch(candidate, { method: "HEAD", dispatcher: o.dispatcher })
+                .then(r => r.status === 200)
+                .catch(() => false);
+            if (ok) {
+                return {
+                    urls: candidate,
+                    isPhoto: true,
+                    filename: `youtube_${o.id}_thumbnail.jpg`,
+                };
+            }
+        }
+        return { error: "fetch.empty" };
+    }
+
     const quality = o.quality === "max" ? 9000 : Number(o.quality);
 
     let useHLS = o.youtubeHLS;
@@ -217,7 +301,7 @@ export default async function (o) {
         );
 
     // we can get subtitles reliably only from the iOS client
-    if (o.subtitleLang) {
+    if (o.subtitleLang || o.isCaptionOnly) {
         innertubeClient = "IOS";
         useSession = false;
     }
@@ -324,7 +408,13 @@ export default async function (o) {
         return { error: "content.video.live" };
     }
 
-    if (basicInfo.duration > env.durationLimit) {
+    const clipDuration =
+        typeof o.clipStart === "number" && typeof o.clipEnd === "number" && o.clipEnd > o.clipStart
+            ? o.clipEnd - o.clipStart
+            : undefined;
+    const effectiveDuration = clipDuration ?? basicInfo.duration;
+
+    if (effectiveDuration > env.durationLimit) {
         return { error: "content.too_long" };
     }
 
@@ -335,6 +425,25 @@ export default async function (o) {
             error: "fetch.fail",
             critical: true
         }
+    }
+
+    if (o.isCaptionOnly) {
+        const tracks = captionTracks(info);
+        const selectedTrack = selectCaptionTrack(tracks, o.captionLanguage || o.subtitleLang);
+        if (!selectedTrack) return captionSelectionError(tracks);
+
+        const captions = await getSubtitles(info, o.dispatcher, selectedTrack, true);
+        if (!captions?.url) return { error: "captions.unavailable" };
+
+        return createCaptionResponse({
+            url: captions.url,
+            format: o.captionFormat,
+            language: captions.language,
+            service: "youtube",
+            id: o.id,
+            title: basicInfo.title?.trim(),
+            author: basicInfo.author?.replace("- Topic", "").trim(),
+        });
     }
 
     const normalizeQuality = res => {
@@ -504,7 +613,13 @@ export default async function (o) {
         }
 
         if (o.subtitleLang && !o.isAudioOnly && info.captions?.caption_tracks?.length) {
-            const videoSubtitles = await getSubtitles(info, o.dispatcher, o.subtitleLang);
+            const videoSubtitles = await getSubtitles(
+                info,
+                o.dispatcher,
+                captionTracks(info).find(track =>
+                    !track.automatic && track.language?.startsWith(o.subtitleLang)
+                )
+            );
             if (videoSubtitles) {
                 subtitles = videoSubtitles;
             }
@@ -570,7 +685,7 @@ export default async function (o) {
         }
 
         let cover = `https://i.ytimg.com/vi/${o.id}/maxresdefault.jpg`;
-        const testMaxCover = await fetch(cover, { dispatcher: o.dispatcher })
+        const testMaxCover = await globalThis.fetch(cover, { dispatcher: o.dispatcher })
             .then(r => r.status === 200)
             .catch(() => {});
 
@@ -587,6 +702,8 @@ export default async function (o) {
             bestAudio,
             isHLS: useHLS,
             originalRequest,
+            ...(o.clipStart !== undefined ? { clipStart: o.clipStart } : {}),
+            ...(o.clipEnd !== undefined ? { clipEnd: o.clipEnd } : {}),
 
             cover,
             cropCover: basicInfo.author.endsWith("- Topic"),
@@ -634,7 +751,9 @@ export default async function (o) {
             filenameAttributes,
             fileMetadata,
             isHLS: useHLS,
-            originalRequest
+            originalRequest,
+            ...(o.clipStart !== undefined ? { clipStart: o.clipStart } : {}),
+            ...(o.clipEnd !== undefined ? { clipEnd: o.clipEnd } : {}),
         }
     }
 

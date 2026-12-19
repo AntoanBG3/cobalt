@@ -1,17 +1,17 @@
 # cobalt (wizard fork)
 
-Self-hosted media downloader API and lightweight Windows 98 web client, built weekly on top of upstream `imputnet/cobalt` with 30 tested patches of bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
+Self-hosted media downloader API and lightweight Windows 98 web client, forked from upstream `imputnet/cobalt` with bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
 
 [![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). Rather than diverging from upstream history, the `wizard` branch stores a clean patch stack in `wizard/patches/`. Every push and weekly CI run checks out fresh upstream `imputnet/cobalt:main`, applies all patches, runs 54 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
+This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The `wizard` branch automatically merges upstream `main` weekly, runs 54 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
 
 ## Quickstart
 
 ### Docker Compose
 
-Run the patched API and lightweight Windows 98 page together:
+Run the API and lightweight Windows 98 page together:
 
 ```yaml
 services:
@@ -163,7 +163,7 @@ In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-va
 
 ## Documentation
 
-- [wizard/README.md](wizard/README.md) — Full 30-patch index, local patch application, offline/Playwright tests, CI deploy, and rollback guide
+- [wizard/README.md](wizard/README.md) — Fork architecture, upstream merge workflow, local tests, CI deploy, and rollback guide
 - [docs/api.md](docs/api.md) — Core cobalt HTTP API specification
 - [docs/api-env-variables.md](docs/api-env-variables.md) — Upstream API environment variables
 - [docs/run-an-instance.md](docs/run-an-instance.md) — Upstream self-hosting guide
@@ -175,5 +175,5 @@ cobalt makes saving publicly accessible media convenient and takes zero liabilit
 
 ## License
 
-cobalt API and repository code are licensed under [AGPL-3.0](LICENSE) — every API modification in this fork is published in source form under [wizard/patches/](wizard/patches/).
+cobalt API and repository code are licensed under [AGPL-3.0](LICENSE) — every fork modification is published in source form in this repository.
 The `98.css` stylesheet bundled in `cobalt-page` is licensed under the MIT License.

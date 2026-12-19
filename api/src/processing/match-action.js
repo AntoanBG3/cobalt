@@ -21,7 +21,16 @@ export default function({
     audioBitrate,
     alwaysProxy,
     localProcessing,
+    clipStart,
+    clipEnd,
 }) {
+    if (clipStart !== undefined && clipEnd !== undefined && clipEnd <= clipStart) {
+        return createResponse("error", {
+            code: "error.api.invalid_body"
+        });
+    }
+    const hasClip = clipStart !== undefined || clipEnd !== undefined;
+
     let action,
         responseType = "tunnel",
         defaultParams = {
@@ -34,12 +43,16 @@ export default function({
             requestIP,
             originalRequest: r.originalRequest,
             subtitles: r.subtitles,
+            captionFormat: r.captionFormat,
             cover: !disableMetadata ? r.cover : false,
             cropCover: !disableMetadata ? r.cropCover : false,
+            ...(clipStart !== undefined ? { clipStart } : {}),
+            ...(clipEnd !== undefined ? { clipEnd } : {}),
         },
         params = {};
 
-    if (r.isPhoto) action = "photo";
+    if (r.isCaptionOnly) action = "captions";
+    else if (r.isPhoto) action = "photo";
     else if (r.picker) action = "picker"
     else if (r.isGif && convertGif) action = "gif";
     else if (isAudioOnly) action = "audio";
@@ -69,6 +82,26 @@ export default function({
         case "photo":
             params = { type: "proxy" };
             break;
+
+        case "captions": {
+            const extension = r.captionFormat;
+            const language = r.captionLanguage;
+            const baseName = createFilename(
+                {
+                    ...r.filenameAttributes,
+                    extension,
+                    qualityLabel: language,
+                },
+                filenameStyle,
+                false,
+                false
+            );
+            params = {
+                type: "captions",
+                filename: baseName,
+            };
+            break;
+        }
 
         case "gif":
             params = { type: "gif" };
@@ -103,6 +136,9 @@ export default function({
                 case "twitter":
                 case "snapchat":
                 case "bsky":
+                case "tumblr":
+                case "threads":
+                case "reddit":
                     params = { picker: r.picker };
                     break;
 
@@ -190,6 +226,7 @@ export default function({
                 case "streamable":
                 case "snapchat":
                 case "twitch":
+                case "threads":
                     responseType = "redirect";
                     break;
             }
@@ -212,7 +249,9 @@ export default function({
                     audioFormat = serviceBestAudio;
                     processType = "proxy";
 
-                    if (host === "soundcloud") {
+                    // SoundCloud HLS AAC and YouTube WebM-wrapped Opus must be remuxed
+                    // into their target container (.m4a / .opus) instead of raw proxying.
+                    if (host === "soundcloud" || (host === "youtube" && serviceBestAudio === "opus")) {
                         processType = "audio";
                         copy = true;
                     }
@@ -220,6 +259,13 @@ export default function({
                     audioFormat = "m4a";
                     copy = true;
                 }
+            } else if (
+                host === "youtube"
+                && !r.isHLS
+                && ((audioFormat === "opus" && r.bestAudio === "opus")
+                    || (audioFormat === "m4a" && r.bestAudio === "m4a"))
+            ) {
+                copy = true;
             }
 
             if (r.isHLS || host === "vimeo") {
@@ -244,6 +290,16 @@ export default function({
         defaultParams.filename += `.${audioFormat}`;
     }
 
+    if (hasClip) {
+        if (action === "video" && (responseType === "redirect" || params.type === "proxy")) {
+            responseType = "tunnel";
+            params.type = "remux";
+        } else if (action === "audio" && params.type === "proxy") {
+            params.type = "audio";
+            params.audioCopy = true;
+        }
+    }
+
     // alwaysProxy is set to true in match.js if localProcessing is forced
     if (alwaysProxy && responseType === "redirect") {
         responseType = "tunnel";
@@ -252,7 +308,7 @@ export default function({
 
     // TODO: add support for HLS
     // (very painful)
-    if (!params.isHLS && responseType !== "picker") {
+    if (action !== "captions" && !params.isHLS && responseType !== "picker" && !hasClip) {
         const isPreferredWithExtra =
             localProcessing === "preferred" && extraProcessingTypes.has(params.type);
 

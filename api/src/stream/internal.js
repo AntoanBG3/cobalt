@@ -1,6 +1,6 @@
 import { request } from "undici";
 import { Readable } from "node:stream";
-import { closeRequest, getHeaders, pipe } from "./shared.js";
+import { closeRequest, closeResponse, getHeaders, pipe } from "./shared.js";
 import { handleHlsPlaylist, isHlsResponse, probeInternalHLSTunnel } from "./internal-hls.js";
 
 const CHUNK_SIZE = BigInt(8e6); // 8 MB
@@ -8,55 +8,88 @@ const min = (a, b) => a < b ? a : b;
 
 const serviceNeedsChunks = new Set(["youtube", "vk"]);
 
+function responseRangeLength(response, start, end, size) {
+    if (response.statusCode === 200 && start === 0n) return size;
+
+    const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(response.headers['content-range']);
+    if (response.statusCode !== 206 || !range) return 0n;
+
+    const first = BigInt(range[1]);
+    const last = BigInt(range[2]);
+    if (first !== start || last < first || last > end) return 0n;
+    if (range[3] !== '*' && BigInt(range[3]) !== size) return 0n;
+    return last - first + 1n;
+}
+
 async function* readChunks(streamInfo, size) {
-    let read = 0n, chunksSinceTransplant = 0;
+    let read = 0n;
     while (read < size) {
         if (streamInfo.controller.signal.aborted) {
             throw new Error("controller aborted");
         }
 
-        const chunk = await request(streamInfo.url, {
-            headers: {
-                ...getHeaders(streamInfo.service),
-                Range: `bytes=${read}-${read + CHUNK_SIZE}`
-            },
-            dispatcher: streamInfo.dispatcher,
-            signal: streamInfo.controller.signal,
-            maxRedirections: 4
-        });
+        const end = min(read + CHUNK_SIZE, size) - 1n;
+        let chunk, attempts = 0;
+        while (true) {
+            chunk = await request(streamInfo.url, {
+                headers: {
+                    ...getHeaders(streamInfo.service),
+                    Range: `bytes=${read}-${end}`
+                },
+                dispatcher: streamInfo.dispatcher,
+                signal: streamInfo.controller.signal,
+                maxRedirections: 4
+            });
 
-        if (chunk.statusCode === 403 && chunksSinceTransplant >= 3 && streamInfo.transplant) {
-            chunksSinceTransplant = 0;
-            try {
+            if (chunk.statusCode === 403 && streamInfo.transplant && attempts++ < 3) {
+                await chunk.body.dump();
                 await streamInfo.transplant(streamInfo.dispatcher);
                 continue;
-            } catch {}
+            }
+
+            if (chunk.statusCode !== 200 && chunk.statusCode !== 206) {
+                await chunk.body.dump();
+                throw new Error(`media request failed with status ${chunk.statusCode}`);
+            }
+
+            break;
         }
 
-        chunksSinceTransplant++;
-
-        const expected = min(CHUNK_SIZE, size - read);
-        const received = BigInt(chunk.headers['content-length']);
-
-        if (received < expected / 2n) {
-            closeRequest(streamInfo.controller);
+        const length = responseRangeLength(chunk, read, end, size);
+        const contentLength = chunk.headers['content-length'];
+        if (!length || (contentLength != null && BigInt(contentLength) !== length)) {
+            await chunk.body.dump();
+            throw new Error("unexpected media response range");
         }
 
+        let remaining = length;
         for await (const data of chunk.body) {
+            remaining -= BigInt(data.length);
+            if (remaining < 0n) throw new Error("media response exceeds its range");
             yield data;
         }
-
-        read += received;
+        if (remaining !== 0n) throw new Error("incomplete media response range");
+        read += length;
     }
 }
 
 async function handleChunkedStream(streamInfo, res) {
     const { signal } = streamInfo.controller;
-    const cleanup = () => (res.end(), closeRequest(streamInfo.controller));
+    const cleanup = () => {
+        if (!res.headersSent) {
+            res.removeHeader('content-length');
+            res.removeHeader('content-type');
+        }
+        if (!res.destroyed) closeResponse(res);
+        closeRequest(streamInfo.controller);
+    };
+
+    res.once('close', () => closeRequest(streamInfo.controller));
+    if (res.destroyed) return cleanup();
 
     try {
-        let req, attempts = 3;
-        while (attempts--) {
+        let req;
+        for (let attempts = 0; ; attempts++) {
             req = await fetch(streamInfo.url, {
                 headers: getHeaders(streamInfo.service),
                 method: 'HEAD',
@@ -65,13 +98,8 @@ async function handleChunkedStream(streamInfo, res) {
             });
 
             streamInfo.url = req.url;
-            if (req.status === 403 && streamInfo.transplant) {
-                try {
-                    await streamInfo.transplant(streamInfo.dispatcher);
-                } catch {
-                    break;
-                }
-            } else break;
+            if (req.status !== 403 || !streamInfo.transplant || attempts >= 3) break;
+            await streamInfo.transplant(streamInfo.dispatcher);
         }
 
         const size = BigInt(req.headers.get('content-length'));
@@ -103,10 +131,19 @@ async function handleChunkedStream(streamInfo, res) {
 }
 
 async function handleGenericStream(streamInfo, res) {
-    const { signal } = streamInfo.controller;
-    const cleanup = () => res.end();
+    const client = new AbortController();
+    const signal = AbortSignal.any([streamInfo.controller.signal, client.signal]);
+    res.once('close', () => client.abort());
+    const cleanup = (error) => {
+        if (res.destroyed || res.writableEnded) return;
+        if (!error) return res.end();
+        res.removeHeader('content-length');
+        res.removeHeader('transfer-encoding');
+        closeResponse(res);
+    };
 
     try {
+        if (res.destroyed) return;
         const fileResponse = await request(streamInfo.url, {
             headers: {
                 ...Object.fromEntries(streamInfo.headers),
@@ -120,7 +157,9 @@ async function handleGenericStream(streamInfo, res) {
         res.status(fileResponse.statusCode);
         fileResponse.body.on('error', () => {});
 
-        const isHls = isHlsResponse(fileResponse, streamInfo);
+        const url = fileResponse.context?.history?.at(-1)?.href ?? streamInfo.url;
+        const responseInfo = { ...streamInfo, url };
+        const isHls = isHlsResponse(fileResponse, responseInfo);
 
         for (const [ name, value ] of Object.entries(fileResponse.headers)) {
             if (!isHls || name.toLowerCase() !== 'content-length') {
@@ -129,17 +168,20 @@ async function handleGenericStream(streamInfo, res) {
         }
 
         if (fileResponse.statusCode < 200 || fileResponse.statusCode > 299) {
+            fileResponse.body.destroy();
+            res.removeHeader('content-length');
+            res.removeHeader('transfer-encoding');
             return cleanup();
         }
 
         if (isHls) {
-            await handleHlsPlaylist(streamInfo, fileResponse, res);
+            await handleHlsPlaylist(responseInfo, fileResponse, res);
         } else {
             pipe(fileResponse.body, res, cleanup);
         }
-    } catch {
-        closeRequest(streamInfo.controller);
-        cleanup();
+    } catch (error) {
+        client.abort();
+        cleanup(error);
     }
 }
 
@@ -155,9 +197,10 @@ export function internalStream(streamInfo, res) {
     return handleGenericStream(streamInfo, res);
 }
 
-export async function probeInternalTunnel(streamInfo) {
+export async function probeInternalTunnel(streamInfo, parentSignal) {
     try {
-        const signal = AbortSignal.timeout(3000);
+        const timeout = AbortSignal.timeout(3000);
+        const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
         const headers = {
             ...Object.fromEntries(streamInfo.headers || []),
             ...getHeaders(streamInfo.service),
@@ -166,7 +209,9 @@ export async function probeInternalTunnel(streamInfo) {
         };
 
         if (streamInfo.isHLS) {
-            return probeInternalHLSTunnel({
+            // awaited so a probe rejection (e.g. the 3s timeout) is caught
+            // here instead of failing the download that asked for an estimate
+            return await probeInternalHLSTunnel({
                 ...streamInfo,
                 signal,
                 headers

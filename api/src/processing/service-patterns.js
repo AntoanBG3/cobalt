@@ -1,3 +1,11 @@
+const reservedInstagramPaths = new Set([
+    "p", "tv", "reel", "reels", "stories", "share", "_u",
+    "explore", "accounts", "direct", "about", "legal",
+    "developer", "api", "graphql", "static", "oauth",
+    "challenge", "download", "directory", "lite", "web",
+    "session", "emails", "nametag", "create", "your_activity",
+]);
+
 export const testers = {
     "bilibili": pattern =>
         (pattern.comId?.length <= 12 && pattern.partId?.length <= 3) ||
@@ -15,12 +23,18 @@ export const testers = {
         pattern.username?.length <= 30 ||
         pattern.caption?.length <= 255 ||
         pattern.id?.length <= 20 && !pattern.shareType ||
-        pattern.id?.length <= 20 && pattern.shareType?.length === 1,
+        pattern.id?.length <= 20 && pattern.shareType?.length === 1 ||
+        pattern.photoId?.length <= 100,
 
     "instagram": pattern =>
         pattern.postId?.length <= 48 ||
         pattern.shareId?.length <= 16 ||
-        (pattern.username?.length <= 30 && pattern.storyId?.length <= 24),
+        pattern.highlightId?.length <= 24 ||
+        (pattern.username?.length <= 30 && pattern.storyId?.length <= 24) ||
+        (typeof pattern.profileUsername === "string" &&
+            /^[a-zA-Z0-9._]{1,30}$/.test(pattern.profileUsername) &&
+            !/^\.+$/.test(pattern.profileUsername) &&
+            !reservedInstagramPaths.has(pattern.profileUsername.toLowerCase())),
 
     "loom": pattern =>
         pattern.id?.length <= 32,
@@ -60,16 +74,21 @@ export const testers = {
     "streamable": pattern =>
         pattern.id?.length <= 6,
 
+    "threads": pattern =>
+        pattern.postId?.length <= 24 && pattern.user?.length <= 30,
+
     "tiktok": pattern =>
         pattern.postId?.length <= 21 ||
-        pattern.shortLink?.length <= 21,
+        pattern.shortLink?.length <= 21 ||
+        pattern.ttSiteLink?.length <= 32,
 
     "tumblr": pattern =>
         pattern.id?.length < 21 ||
         (pattern.id?.length < 21 && pattern.user?.length <= 32),
 
     "twitch": pattern =>
-        pattern.channel && pattern.clip?.length <= 100,
+        (pattern.channel && pattern.clip?.length <= 100) ||
+        /^\d{1,16}$/.test(pattern.vodId || ""),
 
     "twitter": pattern =>
         pattern.id?.length < 20,
@@ -82,5 +101,6 @@ export const testers = {
         (pattern.ownerId?.length <= 10 && pattern.videoId?.length <= 10 && pattern.videoId?.accessKey <= 18),
 
     "youtube": pattern =>
-        pattern.id?.length <= 11,
+        pattern.id?.length <= 11 ||
+        (pattern.clipId?.length >= 10 && pattern.clipId?.length <= 64),
 }

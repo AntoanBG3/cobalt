@@ -38,6 +38,11 @@ const subscribe = (keys, fn) => {
     }
 }
 
+const parsePositiveInt = (value, fallback = 0) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
 export const loadEnvs = (env = process.env) => {
     const allServices = new Set(Object.keys(services));
     const disabledServices = env.DISABLED_SERVICES?.split(',') || [];
@@ -75,8 +80,17 @@ export const loadEnvs = (env = process.env) => {
         rateLimitWindow: (env.RATELIMIT_WINDOW && parseInt(env.RATELIMIT_WINDOW)) || 60,
         rateLimitMax: (env.RATELIMIT_MAX && parseInt(env.RATELIMIT_MAX)) || 20,
 
+        globalRateLimitWindow: parsePositiveInt(env.GLOBAL_RATELIMIT_WINDOW, 60),
+        globalRateLimitMax: parsePositiveInt(env.GLOBAL_RATELIMIT_MAX, 0),
+
         tunnelRateLimitWindow: (env.TUNNEL_RATELIMIT_WINDOW && parseInt(env.TUNNEL_RATELIMIT_WINDOW)) || 60,
         tunnelRateLimitMax: (env.TUNNEL_RATELIMIT_MAX && parseInt(env.TUNNEL_RATELIMIT_MAX)) || 40,
+
+        globalTunnelRateLimitWindow: parsePositiveInt(env.GLOBAL_TUNNEL_RATELIMIT_WINDOW, 60),
+        globalTunnelRateLimitMax: parsePositiveInt(env.GLOBAL_TUNNEL_RATELIMIT_MAX, 0),
+
+        maxConcurrentTranscodes: parsePositiveInt(env.MAX_CONCURRENT_TRANSCODES, 0),
+        accessLog: env.ACCESS_LOG === '1',
 
         sessionRateLimitWindow: (env.SESSION_RATELIMIT_WINDOW && parseInt(env.SESSION_RATELIMIT_WINDOW)) || 60,
         sessionRateLimit:
@@ -101,7 +115,7 @@ export const loadEnvs = (env = process.env) => {
         turnstileSitekey: env.TURNSTILE_SITEKEY,
         turnstileSecret: env.TURNSTILE_SECRET,
         jwtSecret: env.JWT_SECRET,
-        jwtLifetime: env.JWT_EXPIRY || 120,
+        jwtLifetime: parsePositiveInt(env.JWT_EXPIRY, 120),
 
         sessionEnabled: env.TURNSTILE_SITEKEY
                             && env.TURNSTILE_SECRET

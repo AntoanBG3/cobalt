@@ -11,12 +11,16 @@ export const apiSchema = z.object({
     ).default("128"),
 
     audioFormat: z.enum(
-        ["best", "mp3", "ogg", "wav", "opus"]
+        ["best", "mp3", "ogg", "wav", "opus", "m4a", "flac"]
     ).default("mp3"),
 
     downloadMode: z.enum(
-        ["auto", "audio", "mute"]
+        ["auto", "audio", "mute", "captions", "thumbnail"]
     ).default("auto"),
+
+    captionFormat: z.enum(
+        ["txt", "srt"]
+    ).default("txt"),
 
     filenameStyle: z.enum(
         ["classic", "pretty", "basic", "nerdy"]
@@ -50,6 +54,12 @@ export const apiSchema = z.object({
                      .regex(/^[0-9a-zA-Z\-]+$/)
                      .optional(),
 
+    captionLanguage: z.string()
+                     .min(2)
+                     .max(8)
+                     .regex(/^[0-9a-zA-Z\-]+$/)
+                     .optional(),
+
     disableMetadata: z.boolean().default(false),
 
     allowH265: z.boolean().default(false),
@@ -60,5 +70,8 @@ export const apiSchema = z.object({
 
     youtubeHLS: z.boolean().default(false),
     youtubeBetterAudio: z.boolean().default(false),
+
+    clipStart: z.number().min(0).max(86400).optional(),
+    clipEnd: z.number().min(0).max(86400).optional(),
 })
 .strict();

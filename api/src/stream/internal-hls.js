@@ -2,25 +2,12 @@ import HLS from "hls-parser";
 import { createInternalStream } from "./manage.js";
 import { request } from "undici";
 
-function getURL(url) {
-    try {
-        return new URL(url);
-    } catch {
-        return null;
-    }
-}
-
 function transformObject(streamInfo, hlsObject) {
     if (hlsObject === undefined) {
         return (object) => transformObject(streamInfo, object);
     }
 
-    let fullUrl;
-    if (getURL(hlsObject.uri)) {
-        fullUrl = new URL(hlsObject.uri);
-    } else {
-        fullUrl = new URL(hlsObject.uri, streamInfo.url);
-    }
+    const fullUrl = new URL(hlsObject.uri, streamInfo.url);
 
     if (fullUrl.hostname !== '127.0.0.1') {
         hlsObject.uri = createInternalStream(fullUrl.toString(), streamInfo);
@@ -54,13 +41,14 @@ function transformMediaPlaylist(streamInfo, hlsPlaylist) {
     return hlsPlaylist;
 }
 
-const HLS_MIME_TYPES = ["application/vnd.apple.mpegurl", "audio/mpegurl", "application/x-mpegURL"];
+const HLS_MIME_TYPES = ["application/vnd.apple.mpegurl", "audio/mpegurl", "application/x-mpegurl"];
 
 export function isHlsResponse(req, streamInfo) {
-    return HLS_MIME_TYPES.includes(req.headers['content-type'])
+    const mime = req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+    return HLS_MIME_TYPES.includes(mime)
         // bluesky's cdn responds with wrong content-type for the hls playlist,
         // so we enforce it here until they fix it
-        || (streamInfo.service === 'bsky' && streamInfo.url.endsWith('.m3u8'));
+        || (streamInfo.service === 'bsky' && new URL(streamInfo.url).pathname.endsWith('.m3u8'));
 }
 
 export async function handleHlsPlaylist(streamInfo, req, res) {
@@ -73,29 +61,50 @@ export async function handleHlsPlaylist(streamInfo, req, res) {
 
     hlsPlaylist = HLS.stringify(hlsPlaylist);
 
+    // the playlist body has been rewritten, so response headers copied
+    // from upstream no longer describe what we're sending. this matters
+    // to ffmpeg: it detects m3u8 playlists by url extension or by
+    // content-type, and it trusts content-range when figuring out the
+    // size of the response. upstream headers (e.g. bluesky's cdn serves
+    // playlists as application/octet-stream) made it refuse to parse
+    // the playlist and output nothing, so we replace them all here.
+    res.status(200);
+    res.setHeader('content-type', 'application/vnd.apple.mpegurl');
+    for (const name of [
+        'transfer-encoding',
+        'trailer',
+        'connection',
+        'keep-alive',
+        'content-range',
+        'content-encoding',
+        'etag',
+        'last-modified',
+        'accept-ranges',
+        'vary'
+    ]) {
+        res.removeHeader(name);
+    }
+
     res.send(hlsPlaylist);
 }
 
 async function getSegmentSize(url, config) {
-    const segmentResponse = await request(url, {
+    const { body, headers, statusCode } = await request(url, {
         ...config,
-        throwOnError: true
+        headers: { ...config.headers, range: 'bytes=0-0' }
     });
 
-    if (segmentResponse.headers['content-length']) {
-        segmentResponse.body.dump();
-        return +segmentResponse.headers['content-length'];
+    if (statusCode === 206) {
+        const size = /^bytes 0-0\/(\d+)$/i.exec(headers['content-range'])?.[1];
+        // The requested range is one byte. Bound draining even if the origin misbehaves.
+        await body.dump({ limit: 2 });
+        return Number(size);
     }
 
-    // if the response does not have a content-length
-    // header, we have to compute it ourselves
-    let size = 0;
-
-    for await (const data of segmentResponse.body) {
-        size += data.length;
-    }
-
-    return size;
+    // Origins can ignore Range. Use the full length from the headers if they
+    // supply it, and cancel the body even if the length is unknown.
+    body.on('error', () => {}).destroy();
+    return statusCode === 200 ? Number(headers['content-length']) : NaN;
 }
 
 export async function probeInternalHLSTunnel(streamInfo) {
@@ -107,35 +116,43 @@ export async function probeInternalHLSTunnel(streamInfo) {
     });
 
     const config = { headers, dispatcher, signal, maxRedirections: 16 };
-
     const manifestResponse = await fetch(url, config);
+    if (!manifestResponse.ok) {
+        await manifestResponse.body?.cancel();
+        return -1;
+    }
 
     const manifest = HLS.parse(await manifestResponse.text());
-    if (manifest.segments.length === 0)
-        return -1;
-
-    const segmentSamples = await Promise.all(
-        Array(5).fill().map(async () => {
-            const manifestIdx = Math.floor(Math.random() * manifest.segments.length);
-            const randomSegment = manifest.segments[manifestIdx];
-            if (!randomSegment.uri)
-                throw "segment is missing URI";
-
-            let segmentUrl;
-
-            if (getURL(randomSegment.uri)) {
-                segmentUrl = new URL(randomSegment.uri);
-            } else {
-                segmentUrl = new URL(randomSegment.uri, streamInfo.url);
+    const segments = manifest.segments.filter(
+        segment => segment.uri && segment.duration > 0 && !segment.gap
+    );
+    const sampleCount = Math.min(5, segments.length);
+    const sizeRequests = new Map();
+    const samples = await Promise.allSettled(
+        Array.from({ length: sampleCount }, async (_, index) => {
+            const segment = segments[Math.floor((index + 0.5) * segments.length / sampleCount)];
+            let size = segment.byterange?.length;
+            if (size === undefined) {
+                const segmentUrl = new URL(segment.uri, manifestResponse.url).href;
+                if (!sizeRequests.has(segmentUrl)) {
+                    sizeRequests.set(segmentUrl, getSegmentSize(segmentUrl, config));
+                }
+                size = await sizeRequests.get(segmentUrl);
             }
-
-            const segmentSize = await getSegmentSize(segmentUrl, config) / randomSegment.duration;
-            return segmentSize;
+            return { size, duration: segment.duration };
         })
     );
 
-    const averageBitrate = segmentSamples.reduce((a, b) => a + b) / segmentSamples.length;
-    const totalDuration = manifest.segments.reduce((acc, segment) => acc + segment.duration, 0);
+    let sampledBytes = 0, sampledDuration = 0;
+    for (const sample of samples) {
+        if (sample.status !== 'fulfilled') continue;
+        const { size, duration } = sample.value;
+        if (!Number.isFinite(size) || size <= 0) continue;
+        sampledBytes += size;
+        sampledDuration += duration;
+    }
+    if (!sampledDuration) return -1;
 
-    return averageBitrate * totalDuration;
+    const totalDuration = segments.reduce((acc, segment) => acc + segment.duration, 0);
+    return sampledBytes * (totalDuration / sampledDuration);
 }
