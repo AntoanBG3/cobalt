@@ -83,7 +83,8 @@ function extractGallery(data, sourceId, alwaysProxy) {
         if (!rawUrl) continue;
 
         const type = isGif && media.s?.mp4 ? "gif" : "photo";
-        const ext = extFromMimeOrUrl(media.m, rawUrl);
+        // the listed mime type describes the gif, not its mp4 version
+        const ext = type === "gif" ? "mp4" : extFromMimeOrUrl(media.m, rawUrl);
         const index = picker.length + 1;
         const url = alwaysProxy ? createStream({
             service: "reddit",

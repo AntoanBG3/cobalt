@@ -275,7 +275,7 @@ before(async () => {
         }
         if (url.hostname === "www.pinterest.com" && url.pathname === "/pin/987654321/") {
             return new Response(
-                '<img src="https://i.pinimg.com/236x/ab/cd/small.jpg">' +
+                '<img src="https://i.pinimg.com/236x/ab/cd/full.jpg">' +
                 '<script>{"url":"https://i.pinimg.com/originals/ab/cd/full.jpg"}</script>'
             );
         }

@@ -96,8 +96,11 @@ export default async function(input) {
         }
     }
 
-    if (media.length === 1) {
-        const item = media[0];
+    // a picker has no audio to offer, so audio mode takes the first video
+    const onlyVideo = input.isAudioOnly && media.find(item => item.type === 'video');
+
+    if (media.length === 1 || onlyVideo) {
+        const item = onlyVideo || media[0];
 
         if (item.type === 'video') {
             return {

@@ -572,13 +572,17 @@ export default function instagram(obj) {
                 if (post) return post;
             }
 
+            // the remaining methods throw on unexpected pages,
+            // which must not prevent the next one from being tried
+            const ignoreError = () => {};
+
             // html embed (no cookie, cookie)
-            if (!hasData(data)) data = await requestHTML(id);
-            if (!hasData(data) && cookie) data = await requestHTML(id, cookie);
+            if (!hasData(data)) data = await requestHTML(id).catch(ignoreError);
+            if (!hasData(data) && cookie) data = await requestHTML(id, cookie).catch(ignoreError);
 
             // web app graphql api (no cookie, cookie)
-            if (!hasData(data)) data = await requestGQL(id);
-            if (!hasData(data) && cookie) data = await requestGQL(id, cookie);
+            if (!hasData(data)) data = await requestGQL(id).catch(ignoreError);
+            if (!hasData(data) && cookie) data = await requestGQL(id, cookie).catch(ignoreError);
         } catch {}
 
         if (!hasData(data)) {

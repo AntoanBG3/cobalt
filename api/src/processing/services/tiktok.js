@@ -9,22 +9,22 @@ import { convertLanguageCode } from "../../misc/language-codes.js";
 const shortDomain = "https://vt.tiktok.com/";
 
 function pickBestPlayAddr(detail, allowH265) {
+    const playAddr = detail?.video?.playAddr;
     const bitrateInfo = detail?.video?.bitrateInfo;
-    if (Array.isArray(bitrateInfo) && bitrateInfo.length) {
-        const candidates = bitrateInfo
-            .filter(b => b?.PlayAddr?.UrlList?.length)
-            .sort((a, b) => Number(b.Bitrate || 0) - Number(a.Bitrate || 0));
+    if (!Array.isArray(bitrateInfo)) return playAddr;
 
-        const matched = allowH265
-            ? candidates.find(b => b.CodecType?.toLowerCase().includes("h265"))
-            : candidates.find(b => !b.CodecType?.toLowerCase().includes("h265"));
+    const candidates = bitrateInfo
+        .filter(b => b?.PlayAddr?.UrlList?.[0])
+        .sort((a, b) => Number(b.Bitrate || 0) - Number(a.Bitrate || 0));
 
-        const best = matched || candidates[0];
-        if (best?.PlayAddr?.UrlList?.[0]) {
-            return best.PlayAddr.UrlList[0];
-        }
-    }
-    return detail?.video?.playAddr;
+    const isH265 = b => Boolean(b.CodecType?.toLowerCase().includes("h265"));
+    const matched = candidates.find(b => isH265(b) === Boolean(allowH265))
+        || (allowH265 && candidates[0]);
+
+    if (matched) return matched.PlayAddr.UrlList[0];
+
+    // only h265 is listed, so return it just when there's no default video
+    return playAddr || candidates[0]?.PlayAddr.UrlList[0];
 }
 
 async function resolveShortPostId(shortUrl, dispatcher) {
