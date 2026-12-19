@@ -1,12 +1,30 @@
 import { request } from "undici";
 import { Readable } from "node:stream";
 import { closeRequest, closeResponse, getHeaders, pipe } from "./shared.js";
+import { describeError, logEvent } from "../misc/event-log.js";
 import { handleHlsPlaylist, isHlsResponse, probeInternalHLSTunnel } from "./internal-hls.js";
 
 const CHUNK_SIZE = BigInt(8e6); // 8 MB
 const min = (a, b) => a < b ? a : b;
 
 const serviceNeedsChunks = new Set(["youtube", "vk"]);
+
+// All segments of an HLS download share one controller. Log each kind of
+// failure once per download, or a dead playlist would print thousands of lines.
+const loggedFailures = new WeakMap();
+
+const logFailure = (streamInfo, stage, status, error) => {
+    const { controller, service } = streamInfo;
+    if (controller) {
+        const seen = loggedFailures.get(controller) ?? new Set();
+        if (seen.has(`${stage} ${status}`)) return;
+        loggedFailures.set(controller, seen.add(`${stage} ${status}`));
+    }
+    logEvent('stream', {
+        svc: service, stage, status,
+        ...(error && describeError(error, [streamInfo.url])),
+    });
+}
 
 function responseRangeLength(response, start, end, size) {
     if (response.statusCode === 200 && start === 0n) return size;
@@ -49,7 +67,10 @@ async function* readChunks(streamInfo, size) {
 
             if (chunk.statusCode !== 200 && chunk.statusCode !== 206) {
                 await chunk.body.dump();
-                throw new Error(`media request failed with status ${chunk.statusCode}`);
+                throw Object.assign(
+                    new Error(`media request failed with status ${chunk.statusCode}`),
+                    { status: chunk.statusCode }
+                );
             }
 
             break;
@@ -75,7 +96,8 @@ async function* readChunks(streamInfo, size) {
 
 async function handleChunkedStream(streamInfo, res) {
     const { signal } = streamInfo.controller;
-    const cleanup = () => {
+    const cleanup = (error) => {
+        if (error && !signal.aborted) logFailure(streamInfo, 'chunk', error.status, error);
         if (!res.headersSent) {
             res.removeHeader('content-length');
             res.removeHeader('content-type');
@@ -87,8 +109,8 @@ async function handleChunkedStream(streamInfo, res) {
     res.once('close', () => closeRequest(streamInfo.controller));
     if (res.destroyed) return cleanup();
 
+    let req;
     try {
-        let req;
         for (let attempts = 0; ; attempts++) {
             req = await fetch(streamInfo.url, {
                 headers: getHeaders(streamInfo.service),
@@ -105,6 +127,7 @@ async function handleChunkedStream(streamInfo, res) {
         const size = BigInt(req.headers.get('content-length'));
 
         if (req.status !== 200 || !size) {
+            logFailure(streamInfo, 'chunk-head', req.status);
             return cleanup();
         }
 
@@ -125,7 +148,8 @@ async function handleChunkedStream(streamInfo, res) {
         }
 
         pipe(stream, res, cleanup);
-    } catch {
+    } catch (error) {
+        if (!signal.aborted) logFailure(streamInfo, 'chunk-head', req?.status, error);
         cleanup();
     }
 }
@@ -134,7 +158,9 @@ async function handleGenericStream(streamInfo, res) {
     const client = new AbortController();
     const signal = AbortSignal.any([streamInfo.controller.signal, client.signal]);
     res.once('close', () => client.abort());
+    let status;
     const cleanup = (error) => {
+        if (error && !signal.aborted) logFailure(streamInfo, 'media', status, error);
         if (res.destroyed || res.writableEnded) return;
         if (!error) return res.end();
         res.removeHeader('content-length');
@@ -154,7 +180,8 @@ async function handleGenericStream(streamInfo, res) {
             maxRedirections: 16
         });
 
-        res.status(fileResponse.statusCode);
+        status = fileResponse.statusCode;
+        res.status(status);
         fileResponse.body.on('error', () => {});
 
         const url = fileResponse.context?.history?.at(-1)?.href ?? streamInfo.url;
@@ -168,6 +195,7 @@ async function handleGenericStream(streamInfo, res) {
         }
 
         if (fileResponse.statusCode < 200 || fileResponse.statusCode > 299) {
+            logFailure(streamInfo, 'media', status);
             fileResponse.body.destroy();
             res.removeHeader('content-length');
             res.removeHeader('transfer-encoding');
@@ -180,6 +208,7 @@ async function handleGenericStream(streamInfo, res) {
             pipe(fileResponse.body, res, cleanup);
         }
     } catch (error) {
+        if (!signal.aborted) logFailure(streamInfo, 'media', status, error);
         client.abort();
         cleanup(error);
     }
@@ -198,6 +227,7 @@ export function internalStream(streamInfo, res) {
 }
 
 export async function probeInternalTunnel(streamInfo, parentSignal) {
+    let status;
     try {
         const timeout = AbortSignal.timeout(3000);
         const signal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
@@ -226,7 +256,8 @@ export async function probeInternalTunnel(streamInfo, parentSignal) {
             maxRedirections: 16
         });
 
-        if (response.statusCode !== 200)
+        status = response.statusCode;
+        if (status !== 200)
             throw "status is not 200 OK";
 
         const size = +response.headers['content-length'];
@@ -234,5 +265,8 @@ export async function probeInternalTunnel(streamInfo, parentSignal) {
             throw "content-length is not a number";
 
         return size;
-    } catch {}
+    } catch (error) {
+        // the estimate is optional, and is dropped once the download has begun
+        if (!parentSignal?.aborted) logFailure(streamInfo, 'size-probe', status, error);
+    }
 }
