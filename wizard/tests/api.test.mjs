@@ -136,15 +136,47 @@ before(async () => {
 
     globalThis.fetch = async (input, init) => {
         const url = new URL(input?.url || input);
-        if (url.hostname === "i.instagram.com" && url.pathname === "/api/v1/oembed/")
-            return Response.json({}, { status: 400 });
+        if (url.hostname === "i.instagram.com") {
+            if (url.pathname === "/api/v1/oembed/")
+                return Response.json({}, { status: 400 });
+            if (url.pathname.startsWith("/api/v1/users/") && url.pathname.endsWith("/info/"))
+                return Response.json({ status: "fail" }, { status: 400 });
+        }
         if (url.hostname === "www.instagram.com") {
             if (url.pathname === "/") return new Response('"dtsg":{"token":"fixture-dtsg"}');
             if (url.pathname === "/api/v1/users/web_profile_info/") {
+                const username = url.searchParams.get("username");
+                if (username === "hd.user") {
+                    return Response.json({
+                        data: {
+                            user: {
+                                id: "334455",
+                                username: "hd.user",
+                                profile_pic_url_hd: source + "/small.jpg",
+                            },
+                        },
+                    });
+                }
                 return Response.json({ message: "ig_business_category_subvertical has been deleted" }, { status: 400 });
+            }
+            if (url.pathname === "/api/v1/users/334455/info/") {
+                return Response.json({
+                    user: {
+                        hd_profile_pic_url_info: { width: 1080, height: 1080, url: source + "/image.jpg" },
+                        hd_profile_pic_versions: [{ width: 320, height: 320, url: source + "/small.jpg" }],
+                    },
+                });
+            }
+            if (url.pathname === "/api/v1/users/667788/info/") {
+                return Response.json({ status: "fail" }, { status: 400 });
             }
             if (url.pathname === "/bizacct/") {
                 return new Response('<html><script>{"profile_id":"998877"}</script></html>');
+            }
+            if (url.pathname === "/htmlonly/") {
+                return new Response(
+                    `<html><script>{"xig_user_by_username":{"pk":"667788","username":"htmlonly","profile_pic_url":${JSON.stringify(source + "/image.jpg")}}}</script></html>`
+                );
             }
             if (url.pathname === "/api/graphql/") {
                 const body = String(init?.body || "");
@@ -677,4 +709,24 @@ test("YouTube Clips and universal clipStart/clipEnd trim output via FFmpeg", asy
     });
     assert.equal(badClip.status, 400);
     assert.equal(badClip.body.error.code, "error.api.invalid_body");
+});
+
+test("Instagram supports profile picture downloads with HD upgrade, HTML fallback, and reserved path rejection", async () => {
+    const hd = await submit("https://www.instagram.com/hd.user/?igsh=fixture", { alwaysProxy: false });
+    assert.equal(hd.status, 200, JSON.stringify(hd.body));
+    assert.equal(hd.body.status, "tunnel");
+    assert.equal(hd.body.filename, "instagram_hd.user_profile.jpg");
+    assert.equal(await (await get(hd.body.url)).text(), "fixture-image");
+
+    const htmlFallback = await submit("https://www.instagram.com/_u/htmlonly/", { alwaysProxy: false });
+    assert.equal(htmlFallback.status, 200, JSON.stringify(htmlFallback.body));
+    assert.equal(htmlFallback.body.status, "tunnel");
+    assert.equal(htmlFallback.body.filename, "instagram_htmlonly_profile.jpg");
+    assert.equal(await (await get(htmlFallback.body.url)).text(), "fixture-image");
+
+    for (const reserved of ["https://www.instagram.com/explore/", "https://www.instagram.com/accounts/"]) {
+        const res = await submit(reserved, {});
+        assert.equal(res.status, 400, JSON.stringify(res.body));
+        assert.equal(res.body.error.code, "error.api.link.unsupported");
+    }
 });

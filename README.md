@@ -1,11 +1,11 @@
 # cobalt (wizard fork)
 
-Self-hosted media downloader API and lightweight Windows 98 web client, built weekly on top of upstream `imputnet/cobalt` with 29 tested patches of bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
+Self-hosted media downloader API and lightweight Windows 98 web client, built weekly on top of upstream `imputnet/cobalt` with 30 tested patches of bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
 
 [![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). Rather than diverging from upstream history, the `wizard` branch stores a clean patch stack in `wizard/patches/`. Every push and weekly CI run checks out fresh upstream `imputnet/cobalt:main`, applies all patches, runs 48 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
+This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). Rather than diverging from upstream history, the `wizard` branch stores a clean patch stack in `wizard/patches/`. Every push and weekly CI run checks out fresh upstream `imputnet/cobalt:main`, applies all patches, runs 54 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
 
 ## Quickstart
 
@@ -67,7 +67,7 @@ For local-only testing without Cloudflare Turnstile, omit `TURNSTILE_SITEKEY`, `
 ### Extractor Fixes and Additional Sources
 
 - **Reddit**: Stops sending an invalid `Authorization: undefined` header when unauthenticated, forwards `dispatcher` to `fetch`, unwraps crossposts, adds `DASH_AUDIO_64.mp4` audio fallback, and supports single images and multi-image galleries (`picker`).
-- **Instagram**: Falls back to web/GraphQL endpoints when the mobile API rejects cookie sessions, resolves business-account story IDs from profile HTML when `web_profile_info` fails, selects maximum-resolution photo candidates (`width * height`), and supports Highlights (`/stories/highlights/:id`).
+- **Instagram**: Falls back to web/GraphQL endpoints when the mobile API rejects cookie sessions, resolves business-account story IDs from profile HTML when `web_profile_info` fails, selects maximum-resolution photo candidates (`width * height`), supports Highlights (`/stories/highlights/:id`), and downloads profile pictures (`/:username`, `/_u/:username`) upgraded to full HD via user info API when authenticated with HTML fallbacks when logged out.
 - **Threads**: Supports `threads.com` and `threads.net` videos, photos, GIFs, and carousels.
 - **TikTok**: Supports `tt.site` short links, allowlists `"tiktok"` in `cookies.json` for age-restricted posts on self-hosted instances, and selects the highest-bitrate matching stream.
 - **Twitch**: Adds Twitch VOD and Highlight (`/videos/:id`) HLS extraction (respecting `DURATION_LIMIT`) and parameterizes GraphQL clip queries.
@@ -163,7 +163,7 @@ In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-va
 
 ## Documentation
 
-- [wizard/README.md](wizard/README.md) — Full 29-patch index, local patch application, offline/Playwright tests, CI deploy, and rollback guide
+- [wizard/README.md](wizard/README.md) — Full 30-patch index, local patch application, offline/Playwright tests, CI deploy, and rollback guide
 - [docs/api.md](docs/api.md) — Core cobalt HTTP API specification
 - [docs/api-env-variables.md](docs/api-env-variables.md) — Upstream API environment variables
 - [docs/run-an-instance.md](docs/run-an-instance.md) — Upstream self-hosting guide
