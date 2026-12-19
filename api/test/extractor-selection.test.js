@@ -70,6 +70,25 @@ test('pinterest never returns media of other pins when the pin does not exist', 
     }
 });
 
+test('pinterest finds the mp4 of a video when the page only has its playlist', async t => {
+    const page = `<meta content="${pin('736x/aa/aa/aa/own.jpg')}" name="og:image" property="og:image"/>`
+        + '"url":"https://v1.pinimg.com/videos/mc/hls/c8/67/44/c867.m3u8"';
+    const mp4 = 'https://v1.pinimg.com/videos/mc/720p/c8/67/44/c867.mp4';
+    const respond = status => t.mock.method(globalThis, 'fetch', async (url, init) => {
+        if (init?.method !== 'HEAD') return new Response(page);
+        assert.equal(url, mp4);
+        return new Response(null, { status });
+    });
+
+    respond(200);
+    const video = await pinterest({ id: '1' });
+    assert.equal(video.urls, mp4);
+    assert.equal(video.filename, 'pinterest_1.mp4');
+
+    respond(403);
+    assert.equal((await pinterest({ id: '1' })).urls, pin('736x/aa/aa/aa/own.jpg'));
+});
+
 test('reddit gallery animations served as mp4 are named mp4', async t => {
     const media = s => ({ status: 'valid', e: 'AnimatedImage', m: 'image/gif', s });
     respondWith(t, [{ data: { children: [{ data: {

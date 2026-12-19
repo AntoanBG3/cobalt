@@ -2,6 +2,7 @@ import { genericUserAgent } from "../../config.js";
 import { resolveRedirectingURL } from "../url.js";
 
 const videoRegex = /"url":"(https:\/\/v1\.pinimg\.com\/videos\/[^"]+)"/g;
+const playlistRegex = /"url":"https:\/\/v1\.pinimg\.com\/videos\/\w+\/hls\/([^"]+)\.m3u8"/;
 const imageRegex = /(https:\/\/i\.pinimg\.com\/(originals|\d+x)\/[^"'\s\\<>]+\.(?:jpe?g|png|gif|webp))/gi;
 const previewRegex = /<meta[^>]*\bog:image"[^>]*>/i;
 const notFoundRegex = /"__typename"\s*:\s*"PinNotFound"/;
@@ -52,9 +53,23 @@ export default async function(o) {
     const preview = html.match(previewRegex)?.[0].match(imageRegex)?.[0];
     if (!preview) return { error: "fetch.empty" };
 
-    const videoLink = [...html.matchAll(videoRegex)]
+    let videoLink = [...html.matchAll(videoRegex)]
                     .map(([, link]) => link)
                     .find(a => a.endsWith('.mp4'));
+
+    // some responses only include the playlist of the video,
+    // but the mp4 is available at a matching address
+    const playlist = !videoLink && html.match(playlistRegex)?.[1];
+    if (playlist) {
+        const link = `https://v1.pinimg.com/videos/mc/720p/${playlist}.mp4`;
+        const exists = await fetch(link, {
+            method: "HEAD",
+            headers: { "user-agent": genericUserAgent },
+            dispatcher: o.dispatcher,
+        }).then(r => r.ok).catch(() => false);
+
+        if (exists) videoLink = link;
+    }
 
     if (videoLink) return {
         urls: videoLink,
