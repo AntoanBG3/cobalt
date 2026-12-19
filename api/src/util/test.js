@@ -79,10 +79,14 @@ env.streamLifespan = 10000;
 env.apiURL = 'http://x/';
 randomizeCiphers();
 
-const tunnelServer = await setupTunnelHandler();
-tunnelServer.unref();
-
 const action = process.argv[2];
+
+// ci parses the output of get-services, and the handler prints its port
+if (action !== "get-services") {
+    const tunnelServer = await setupTunnelHandler();
+    tunnelServer.unref();
+}
+
 switch (action) {
     case "get-services":
         const fromConfig = Object.keys(services);
