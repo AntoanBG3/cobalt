@@ -6,6 +6,7 @@ on:
     paths:
       - api/**
       - packages/**
+      - .github/workflows/test-services.yml
 
 jobs:
   check-services:
@@ -30,13 +31,12 @@ jobs:
       matrix:
         service: ${{ fromJson(needs.check-services.outputs.services) }}
     name: "test service: ${{ matrix.service }}"
+    # same system as the api image. the bundled ffmpeg crashes on ubuntu
+    container: node:24-alpine
     steps:
+      - run: apk add --no-cache git python3 alpine-sdk
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: pnpm/action-setup@v4
-      - run: pnpm i --frozen-lockfile
+      - run: corepack enable && pnpm i --frozen-lockfile
       - run: node api/src/util/test run-tests-for ${{ matrix.service }}
         env:
           HTTP_PROXY: ${{ secrets.API_EXTERNAL_PROXY }}
