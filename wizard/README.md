@@ -21,12 +21,12 @@ See the root [README](../README.md) for the complete feature list, API extension
 
 ## Images and CI
 
-`.github/workflows/wizard.yml` runs on every push to `wizard`, weekly on Monday, and on manual `workflow_dispatch`:
+`.github/workflows/wizard.yml` runs on every push to `wizard`, weekly on Monday, and on manual `workflow_dispatch`. Pushes that only change Markdown files or `docs/` are skipped. A manual run on another branch stops after step 3, so it can be used to check a branch without deploying it.
 
-1. Checks out the repository with full history and merges `imputnet/cobalt:main`. A clean merge is pushed back to `wizard` when `GITHUB_TOKEN` permits it; a merge conflict fails the build for manual resolution.
+1. Checks out the repository with full history and merges `imputnet/cobalt:main`. A merge conflict fails the build for manual resolution.
 2. Builds the API and page Docker images from this repository.
-3. Runs 54 offline API and FFmpeg tests in the API image with `--network none`, then runs the Playwright Chromium and WebKit page smoke tests against the page image.
-4. Publishes both tested images to GitHub Container Registry and deploys them to `dl.peychev.uk`.
+3. Runs 64 offline API and FFmpeg tests in the API image with `--network none`, then runs the Playwright Chromium and WebKit page smoke tests against the page image.
+4. Pushes the tested upstream merge back to `wizard` when `GITHUB_TOKEN` permits it, publishes both images to GitHub Container Registry, and deploys them to `dl.peychev.uk`.
 
 | Image | Contents | Tags |
 |---|---|---|
