@@ -559,6 +559,13 @@ test("ACCESS_LOG and DAILY_TOTALS switch everything off", async () => {
     assert.deepEqual(await api.stop(), [null, "SIGTERM"]);
     assert.deepEqual(api.output, []);
     assert.ok(!existsSync(file));
+
+    // without the switch, totals are on and the other logs stay off
+    const standard = await startAPI();
+    await standard.video("crash");
+    assert.deepEqual(await standard.stop(), [143, null]);
+    assert.equal(standard.output.length, 1);
+    assert.equal(standard.lines("totals").length, 1);
 });
 
 test("a totals file that cannot be used never stops a download", async () => {
