@@ -12,6 +12,7 @@ import { env } from "../config.js";
 import { extract } from "../processing/url.js";
 import { Bright, Cyan } from "../misc/console-text.js";
 import { hashHmac } from "../security/secrets.js";
+import { createRequestId, getCompletion } from "../misc/event-log.js";
 import { createStore } from "../store/redis-ratelimit.js";
 import { randomizeCiphers } from "../misc/randomize-ciphers.js";
 import { verifyTurnstileToken } from "../security/turnstile.js";
@@ -44,6 +45,9 @@ const fail = (res, code, context) => {
     const { status, body } = createResponse("error", { code, context });
     res.status(status).json(body);
 }
+
+// any other path can be a link that someone pasted after the API's address
+const loggedPaths = new Set(['/', '/tunnel', '/session', '/favicon.ico']);
 
 const transcodeTypes = new Set(['merge', 'remux', 'mute', 'audio', 'gif']);
 
@@ -155,13 +159,18 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
     if (env.accessLog) {
         app.use((req, res, next) => {
             const startedAt = Date.now();
-            res.on('finish', () => {
-                let ip = 'unknown';
-                let ipTag = 'unknown';
-                try {
-                    ip = getIP(req);
-                    ipTag = hashHmac(ip, 'rate').toString('base64url').slice(0, 8);
-                } catch {}
+            req._logId = createRequestId();
+
+            // read now: the address is gone once the client has disconnected
+            let ip = 'unknown';
+            let ipTag = 'unknown';
+            try {
+                ip = getIP(req);
+                ipTag = hashHmac(ip, 'rate').toString('base64url').slice(0, 8);
+            } catch {}
+
+            // "close" comes exactly once, after "finish" or instead of it
+            res.on('close', () => {
                 if (req.method === 'GET' && req.path === '/' && (ip === '127.0.0.1' || ip === '::1')) {
                     return;
                 }
@@ -169,7 +178,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
                     '[access]',
                     new Date().toISOString(),
                     req.method,
-                    req.path,
+                    loggedPaths.has(req.path) ? req.path : '/*',
                     res.statusCode,
                     `${Date.now() - startedAt}ms`,
                     `ip=${ipTag}`,
@@ -177,6 +186,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
                 ];
                 if (req._logService) parts.push(`svc=${req._logService}`);
                 if (req._logError) parts.push(`err=${req._logError}`);
+                parts.push(`done=${getCompletion(res)}`, `req=${req._logId}`);
                 console.log(parts.join(' '));
             });
             next();

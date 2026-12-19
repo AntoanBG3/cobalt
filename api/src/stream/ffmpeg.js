@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { create as contentDisposition } from "content-disposition-header";
 
 import { env } from "../config.js";
+import { markFailed } from "../misc/event-log.js";
 import { destroyInternalStream } from "./manage.js";
 import { hlsExceptions } from "../processing/service-config.js";
 import { closeResponse, estimateTunnelLength, estimateAudioMultiplier } from "./shared.js";
@@ -74,6 +75,7 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
         } else if (success) {
             res.end();
         } else {
+            markFailed(res);
             res.destroy();
         }
     };
