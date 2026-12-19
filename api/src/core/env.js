@@ -91,6 +91,8 @@ export const loadEnvs = (env = process.env) => {
 
         maxConcurrentTranscodes: parsePositiveInt(env.MAX_CONCURRENT_TRANSCODES, 0),
         accessLog: env.ACCESS_LOG === '1',
+        dailyTotals: env.DAILY_TOTALS !== '0',
+        dailyTotalsFile: env.DAILY_TOTALS_FILE,
 
         sessionRateLimitWindow: (env.SESSION_RATELIMIT_WINDOW && parseInt(env.SESSION_RATELIMIT_WINDOW)) || 60,
         sessionRateLimit:
