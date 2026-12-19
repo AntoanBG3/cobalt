@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 
 import { env } from "../config.js";
 import { createResponse } from "../processing/request.js";
+import { describeError, logEvent } from "../misc/event-log.js";
 
 import { testers } from "./service-patterns.js";
 import matchAction from "./match-action.js";
@@ -33,7 +34,7 @@ import threads from "./services/threads.js";
 
 let freebind;
 
-export default async function({ host, patternMatch, params, authType }) {
+export default async function({ host, patternMatch, params, authType, requestId }) {
     const { url } = params;
     assert(url instanceof URL);
     let dispatcher, requestIP;
@@ -47,9 +48,9 @@ export default async function({ host, patternMatch, params, authType }) {
         dispatcher = freebind.dispatcherFromIP(requestIP, { strict: false });
     }
 
+    let r;
     try {
-        let r,
-            isAudioOnly = params.downloadMode === "audio",
+        let isAudioOnly = params.downloadMode === "audio",
             isAudioMuted = params.downloadMode === "mute",
             isCaptionOnly = params.downloadMode === "captions",
             isThumbnailOnly = params.downloadMode === "thumbnail";
@@ -334,6 +335,13 @@ export default async function({ host, patternMatch, params, authType }) {
             isAudioMuted = false;
         }
 
+        if (r.error) {
+            logEvent('service', {
+                req: requestId, svc: host, stage: 'extract', mode: params.downloadMode,
+                err: r.error, critical: r.critical ? 1 : undefined,
+            });
+        }
+
         if (r.error && r.critical) {
             return createResponse("critical", {
                 code: `error.api.${r.error}`,
@@ -391,7 +399,11 @@ export default async function({ host, patternMatch, params, authType }) {
             clipStart: params.clipStart ?? r.clipStart,
             clipEnd: params.clipEnd ?? r.clipEnd,
         })
-    } catch {
+    } catch (error) {
+        logEvent('service', {
+            req: requestId, svc: host, stage: 'crash', mode: params.downloadMode,
+            ...describeError(error, [url, patternMatch, r]),
+        });
         return createResponse("error", {
             code: "error.api.fetch.critical",
             context: {

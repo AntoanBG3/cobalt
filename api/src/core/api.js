@@ -12,7 +12,7 @@ import { env } from "../config.js";
 import { extract } from "../processing/url.js";
 import { Bright, Cyan } from "../misc/console-text.js";
 import { hashHmac } from "../security/secrets.js";
-import { createRequestId, getCompletion } from "../misc/event-log.js";
+import { createRequestId, describeError, getCompletion, logEvent } from "../misc/event-log.js";
 import { createStore } from "../store/redis-ratelimit.js";
 import { randomizeCiphers } from "../misc/randomize-ciphers.js";
 import { verifyTurnstileToken } from "../security/turnstile.js";
@@ -269,7 +269,8 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
             // Leave req.rateLimitKey unset so apiLimiter keys by stringified
             // IP hash instead of a raw Buffer or per-JWT token.
             req.authType = "session";
-        } catch {
+        } catch (error) {
+            logEvent('auth', { req: req._logId, stage: 'session-check', ...describeError(error, [req.ip]) });
             return fail(res, "error.api.generic");
         }
         next();
@@ -302,16 +303,23 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
 
         const turnstileResult = await verifyTurnstileToken(
             turnstileResponse,
-            req.ip
+            req.ip,
+            req._logId
         );
 
         if (!turnstileResult) {
-            return fail(res, "error.api.auth.turnstile.invalid");
+            fail(res, "error.api.auth.turnstile.invalid");
+            // the client gets the same answer either way, only the log differs
+            if (turnstileResult === undefined) {
+                req._logError = "error.api.auth.turnstile.unreachable";
+            }
+            return;
         }
 
         try {
             res.json(jwt.generate(getIP(req, 32)));
-        } catch {
+        } catch (error) {
+            logEvent('auth', { req: req._logId, stage: 'session-create', ...describeError(error, [req.ip]) });
             return fail(res, "error.api.generic");
         }
     });
@@ -353,13 +361,18 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
                 patternMatch: parsed.patternMatch,
                 params: normalizedRequest,
                 authType: req.authType ?? "none",
+                requestId: req._logId,
             });
 
             if (result.body?.status === "error") {
                 req._logError = result.body?.error?.code;
             }
             res.status(result.status).json(result.body);
-        } catch {
+        } catch (error) {
+            logEvent('service', {
+                req: req._logId, svc: parsed.host, stage: 'respond',
+                ...describeError(error, [normalizedRequest.url, parsed.patternMatch]),
+            });
             fail(res, "error.api.generic");
         }
     });
