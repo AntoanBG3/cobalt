@@ -23,6 +23,8 @@ on:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
+    # results can't be uploaded from a private repository without github advanced security
+    if: ${{ !github.event.repository.private }}
     # Runner size impacts CodeQL analysis time. To learn more, please see:
     #   - https://gh.io/recommended-hardware-resources-for-running-codeql
     #   - https://gh.io/supported-runners-and-hardware-resources
