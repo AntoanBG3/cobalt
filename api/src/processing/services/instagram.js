@@ -181,7 +181,7 @@ export default function instagram(obj) {
                 dispatcher
             }).then(r => r.text());
 
-            const token = data.match(/"dtsg":{"token":"(.*?)"/)[1];
+            const token = data.match(/"(?:dtsg":|DTSGInitialData",\[\],){"token":"(.*?)"/)[1];
 
             cachedDtsg.value = token;
             cachedDtsg.expiry = Date.now() + 86390000;
@@ -192,11 +192,12 @@ export default function instagram(obj) {
         catch {}
     }
 
-    async function request(url, cookie, method = 'GET', requestData) {
+    async function request(url, cookie, method = 'GET', requestData, extraHeaders) {
         let headers = {
             ...commonHeaders,
             'x-ig-www-claim': cookie?._wwwClaim || '0',
             'x-csrftoken': cookie?.values()?.csrftoken,
+            ...extraHeaders,
             cookie
         }
         if (method === 'POST') {
@@ -754,6 +755,36 @@ export default function instagram(obj) {
         return info?.user;
     }
 
+    // what the website itself uses to show a profile, only works with a login
+    async function requestProfileQuery(userId, cookie) {
+        const dtsgId = await findDtsgId(cookie);
+        if (!dtsgId) return;
+
+        const url = new URL('https://www.instagram.com/graphql/query');
+        const requestData = {
+            fb_dtsg: dtsgId,
+            variables: JSON.stringify({
+                id: userId,
+                enable_integrity_filters: true,
+                // the query fails if any of these is missing
+                ...Object.fromEntries([
+                    'CannesGuardianExperience', 'CASB976Profile', 'ProfileInformTreatmentBanner', 'WebSchools',
+                    'ProfileRingsGradient', 'LegalReport', 'RepostsConsumption', 'ShortDrama',
+                ].map(name => [`__relay_internal__pv__Polaris${name}Enabledrelayprovider`, false])),
+            }),
+            server_timestamps: true,
+            doc_id: '29442174885450179'
+        };
+
+        try {
+            // without the name, instagram redirects to the home page
+            const data = await request(url, cookie, 'POST', requestData, {
+                'x-fb-friendly-name': 'PolarisProfilePageContentQuery'
+            });
+            return data?.data?.user;
+        } catch {}
+    }
+
     async function requestWebUserInfo(userId, cookie) {
         try {
             const info = await request(`https://www.instagram.com/api/v1/users/${userId}/info/`, cookie);
@@ -849,6 +880,9 @@ export default function instagram(obj) {
         if (userId && (!best || best.quality < 3)) {
             if (token) {
                 consider(extractProfilePic(await requestMobileUserInfo(userId, { token })));
+            }
+            if ((!best || best.quality < 3) && cookie) {
+                consider(extractProfilePic(await requestProfileQuery(userId, cookie)));
             }
             if ((!best || best.quality < 3) && cookie) {
                 consider(extractProfilePic(await requestWebUserInfo(userId, cookie)));
