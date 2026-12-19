@@ -1,3 +1,4 @@
+import HLS from "hls-parser";
 import { genericUserAgent } from "../../config.js";
 
 const craftHeaders = id => ({
@@ -50,6 +51,43 @@ async function fromRawURL(id) {
     }
 }
 
+// some videos are only available as an hls playlist. its signature
+// is also needed for everything that the playlist links to
+async function fromPlaylist(id, quality) {
+    const html = await fetch(`https://www.loom.com/share/${id}`, {
+        headers: { "user-agent": genericUserAgent }
+    })
+    .then(r => r.status === 200 && r.text())
+    .catch(() => {});
+
+    const escapedURL = html && html.match(/"url":("https:\/\/luna\.loom\.com\/[^"]+\.m3u8\?[^"]+")/)?.[1];
+    if (!escapedURL) return;
+
+    const playlistURL = JSON.parse(escapedURL);
+    const playlist = await fetch(playlistURL, {
+        headers: { "user-agent": genericUserAgent }
+    })
+    .then(r => r.status === 200 && r.text())
+    .catch(() => {});
+
+    if (!playlist) return;
+
+    const variants = HLS.parse(playlist).variants?.sort((a, b) => b.bandwidth - a.bandwidth);
+    if (!variants?.length) return;
+
+    const maxHeight = quality === "max" ? Infinity : Number(quality);
+    const variant = variants.find(v => v.resolution?.height <= maxHeight) || variants.at(-1);
+
+    const signedURL = (uri) => {
+        const url = new URL(uri, playlistURL);
+        url.search = new URL(playlistURL).search;
+        return url.toString();
+    }
+
+    const audio = variant.audio?.[0]?.uri;
+    return audio ? [signedURL(variant.uri), signedURL(audio)] : signedURL(variant.uri);
+}
+
 async function getTranscript(id) {
     const gql = await fetch(`https://www.loom.com/graphql`, {
         method: "POST",
@@ -85,9 +123,15 @@ async function getTranscript(id) {
     }
 }
 
-export default async function({ id, subtitleLang }) {
+export default async function({ id, subtitleLang, quality }) {
     let url = await fromTranscodedURL(id);
     url ??= await fromRawURL(id);
+
+    let isHLS = false;
+    if (!url) {
+        url = await fromPlaylist(id, quality);
+        isHLS = !!url;
+    }
 
     if (!url) {
         return { error: "fetch.empty" }
@@ -101,6 +145,7 @@ export default async function({ id, subtitleLang }) {
 
     return {
         urls: url,
+        isHLS,
         subtitles,
         filename: `loom_${id}.mp4`,
         audioFilename: `loom_${id}_audio`

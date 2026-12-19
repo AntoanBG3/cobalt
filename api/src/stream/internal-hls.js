@@ -2,12 +2,24 @@ import HLS from "hls-parser";
 import { createInternalStream } from "./manage.js";
 import { request } from "undici";
 
+function resolveURI(uri, base, service) {
+    const url = new URL(uri, base);
+
+    // loom signs the playlist for the whole folder, but the
+    // links inside of it don't include the signature
+    if (service === 'loom' && !url.search) {
+        url.search = new URL(base).search;
+    }
+
+    return url;
+}
+
 function transformObject(streamInfo, hlsObject) {
     if (hlsObject === undefined) {
         return (object) => transformObject(streamInfo, object);
     }
 
-    const fullUrl = new URL(hlsObject.uri, streamInfo.url);
+    const fullUrl = resolveURI(hlsObject.uri, streamInfo.url, streamInfo.service);
 
     if (fullUrl.hostname !== '127.0.0.1') {
         hlsObject.uri = createInternalStream(fullUrl.toString(), streamInfo);
@@ -133,7 +145,7 @@ export async function probeInternalHLSTunnel(streamInfo) {
             const segment = segments[Math.floor((index + 0.5) * segments.length / sampleCount)];
             let size = segment.byterange?.length;
             if (size === undefined) {
-                const segmentUrl = new URL(segment.uri, manifestResponse.url).href;
+                const segmentUrl = resolveURI(segment.uri, manifestResponse.url, streamInfo.service).href;
                 if (!sizeRequests.has(segmentUrl)) {
                     sizeRequests.set(segmentUrl, getSegmentSize(segmentUrl, config));
                 }

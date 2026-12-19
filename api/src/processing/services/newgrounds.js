@@ -55,7 +55,7 @@ const getMusic = async ({ id }) => {
             "User-Agent": genericUserAgent,
         }
     })
-    .then(r => r.text())
+    .then(r => r.ok ? r.text() : undefined)
     .catch(() => {});
 
     if (!html) return { error: "fetch.fail" };

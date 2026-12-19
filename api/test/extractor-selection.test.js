@@ -61,9 +61,13 @@ test('pinterest returns the largest version of the requested pin only', async t 
     assert.equal(gif.filename, 'pinterest_1.gif');
 });
 
-test('pinterest falls back to the first image when the page has no preview tag', async t => {
-    respondWith(t, `<img src="${pin('736x/aa/aa/aa/first.jpg')}">"${pin('originals/bb/bb/bb/second.jpg')}"`);
-    assert.equal((await pinterest({ id: '1' })).urls, pin('736x/aa/aa/aa/first.jpg'));
+test('pinterest never returns media of other pins when the pin does not exist', async t => {
+    const image = `"${pin('originals/bb/bb/bb/other.jpg')}"`;
+    const video = '"url":"https://v1.pinimg.com/videos/other.mp4"';
+    for (const page of [image, video, image + video]) {
+        respondWith(t, page);
+        assert.deepEqual(await pinterest({ id: 'eeeeeee' }), { error: 'fetch.empty' });
+    }
 });
 
 test('reddit gallery animations served as mp4 are named mp4', async t => {

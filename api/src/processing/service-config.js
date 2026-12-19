@@ -1,7 +1,7 @@
 import UrlPattern from "url-pattern";
 
 export const audioIgnore = new Set(["vk", "ok"]);
-export const hlsExceptions = new Set(["dailymotion", "vimeo", "rutube", "bsky", "youtube", "twitch"]);
+export const hlsExceptions = new Set(["dailymotion", "vimeo", "rutube", "bsky", "youtube", "twitch", "loom"]);
 
 export const services = {
     bilibili: {
@@ -122,6 +122,10 @@ export const services = {
     },
     snapchat: {
         patterns: [
+            "@:username/spotlight/:spotlightId",
+            "@:username/highlight/:storyId",
+            "@:username/:storyId",
+            "@:username",
             ":shortLink",
             "spotlight/:spotlightId",
             "add/:username/:storyId",
