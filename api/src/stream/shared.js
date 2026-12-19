@@ -1,4 +1,5 @@
 import { genericUserAgent } from "../config.js";
+import { markFailed } from "../misc/event-log.js";
 import { vkClientAgent } from "../processing/services/vk.js";
 import { getInternalTunnelFromURL } from "./manage.js";
 import { probeInternalTunnel } from "./internal.js";
@@ -45,7 +46,10 @@ export function getHeaders(service) {
 
 export function pipe(from, to, done) {
     from.on('error', error => {
-        if (to.headersSent && !to.writableEnded) to.destroy();
+        if (to.headersSent && !to.writableEnded) {
+            markFailed(to);
+            to.destroy();
+        }
         done(error);
     }).on('close', done);
 
