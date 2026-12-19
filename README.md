@@ -5,7 +5,7 @@ Self-hosted media downloader API and lightweight Windows 98 web client, forked f
 [![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The `wizard` branch automatically merges upstream `main` weekly, runs 80 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
+This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The `main` branch automatically merges upstream `main` weekly, runs 80 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
 
 ## Quickstart
 
@@ -150,7 +150,7 @@ curl -X POST https://dl-api.example.com/ \
 
 ## Additional Environment Variables
 
-In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-variables.md), the `wizard` API image supports:
+In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-variables.md), this fork's API image supports:
 
 | Variable | Default | Description |
 |---|---|---|

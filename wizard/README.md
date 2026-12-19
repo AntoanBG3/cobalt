@@ -1,6 +1,6 @@
-# wizard branch notes
+# Fork notes
 
-Technical overview of the `wizard` branch of [AntoanBG3/cobalt](https://github.com/AntoanBG3/cobalt), a maintained fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The branch carries all fork changes directly in the repository and merges upstream `main` weekly.
+Technical overview of the `main` branch of [AntoanBG3/cobalt](https://github.com/AntoanBG3/cobalt), a maintained fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The branch carries all fork changes directly in the repository and merges upstream `main` weekly.
 
 ## Layout
 
@@ -40,12 +40,12 @@ The totals hold service names, error codes, and numbers only:
 
 ## Images and CI
 
-`.github/workflows/wizard.yml` runs on every push to `wizard`, weekly on Monday, and on manual `workflow_dispatch`. Pushes that only change Markdown files or `docs/` are skipped. A manual run on another branch stops after step 3, so it can be used to check a branch without deploying it.
+`.github/workflows/wizard.yml` runs on every push to `main`, weekly on Monday, and on manual `workflow_dispatch`. A manual run on another branch stops after step 3, so it can be used to check a branch without deploying it.
 
 1. Checks out the repository with full history and merges `imputnet/cobalt:main`. A merge conflict fails the build for manual resolution.
 2. Builds the API and page Docker images from this repository.
 3. Runs 80 offline API and FFmpeg tests in the API image with `--network none`, then runs the Playwright Chromium and WebKit page smoke tests against the page image.
-4. Pushes the tested upstream merge back to `wizard` when `GITHUB_TOKEN` permits it, publishes both images to GitHub Container Registry, and deploys them to `dl.peychev.uk`.
+4. Pushes the tested upstream merge back to `main` when `GITHUB_TOKEN` permits it, publishes both images to GitHub Container Registry, and deploys them to `dl.peychev.uk`.
 
 | Image | Contents | Tags |
 |---|---|---|
