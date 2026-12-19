@@ -1,7 +1,7 @@
 [
     {
         "name": "spotlight",
-        "url": "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYdWxucG9pZmNqAY46j0a5AY46j0YbAAAAAQ",
+        "url": "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYY2J0c21naWFqAY71BDQOAY71BDOQAAAAAQ",
         "params": {},
         "expected": {
             "code": 200,
@@ -10,7 +10,16 @@
     },
     {
         "name": "story",
-        "url": "https://www.snapchat.com/add/bazerkmakane",
+        "url": "https://www.snapchat.com/add/nba",
+        "params": {},
+        "expected": {
+            "code": 200,
+            "status": "picker"
+        }
+    },
+    {
+        "name": "highlight",
+        "url": "https://www.snapchat.com/@nba/highlight/029f2cc3-c0df-46c2-b610-485c137f9a0a",
         "params": {},
         "expected": {
             "code": 200,

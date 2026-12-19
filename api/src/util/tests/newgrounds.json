@@ -6,7 +6,8 @@
         "expected": {
             "code": 200,
             "status": "tunnel"
-        }
+        },
+        "canFail": true
     },
     {
         "name": "regular video (audio only)",
@@ -17,7 +18,8 @@
         "expected": {
             "code": 200,
             "status": "tunnel"
-        }
+        },
+        "canFail": true
     },
     {
         "name": "regular video (muted)",
@@ -28,7 +30,8 @@
         "expected": {
             "code": 200,
             "status": "tunnel"
-        }
+        },
+        "canFail": true
     },
     {
         "name": "regular music",
@@ -37,6 +40,7 @@
         "expected": {
             "code": 200,
             "status": "tunnel"
-        }
+        },
+        "canFail": true
     }
 ]

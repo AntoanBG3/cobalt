@@ -291,6 +291,7 @@ export default async function({ host, patternMatch, params, authType, requestId 
                 r = await loom({
                     id: patternMatch.id,
                     subtitleLang,
+                    quality: params.videoQuality,
                 });
                 break;
 

@@ -47,6 +47,11 @@ export default async function(o) {
     const invalidPin = html.match(notFoundRegex);
     if (invalidPin) return { error: "fetch.empty" };
 
+    // only existing pins have a preview. without one, everything
+    // on the page belongs to other pins
+    const preview = html.match(previewRegex)?.[0].match(imageRegex)?.[0];
+    if (!preview) return { error: "fetch.empty" };
+
     const videoLink = [...html.matchAll(videoRegex)]
                     .map(([, link]) => link)
                     .find(a => a.endsWith('.mp4'));
@@ -60,12 +65,8 @@ export default async function(o) {
     // the page also includes images of other pins, so only pick
     // between different sizes of the image that belongs to this one
     const images = [...html.matchAll(imageRegex)];
-    const preview = html.match(previewRegex)?.[0].match(imageRegex)?.[0];
-    const ownImage = preview || images[0]?.[1];
-    if (!ownImage) return { error: "fetch.empty" };
-
     const imageCandidates = images
-        .filter(([, link]) => getImageHash(link) === getImageHash(ownImage))
+        .filter(([, link]) => getImageHash(link) === getImageHash(preview))
         .map(([, link, bucket]) => ({ link, rank: rankImage(link, bucket) }))
         .sort((a, b) => b.rank - a.rank);
 
