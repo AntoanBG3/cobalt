@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { create as contentDisposition } from "content-disposition-header";
 
 import { env } from "../config.js";
-import { markFailed } from "../misc/event-log.js";
+import { cleanMessage, describeError, logEvent, markFailed } from "../misc/event-log.js";
 import { destroyInternalStream } from "./manage.js";
 import { hlsExceptions } from "../processing/service-config.js";
 import { closeResponse, estimateTunnelLength, estimateAudioMultiplier } from "./shared.js";
@@ -55,8 +55,26 @@ const getCommand = (args) => {
     return [ffmpeg, args]
 }
 
+const MAX_STDERR = 4096;
+
+// Keeps the end of FFmpeg's error output, and only whole lines of it: half a
+// URL or title would be harder to recognise and remove.
+const collectErrors = (stderr) => {
+    let tail = '', cut = false;
+    stderr?.setEncoding('utf8').on('error', () => {}).on('data', chunk => {
+        tail += chunk;
+        if (tail.length > MAX_STDERR) {
+            tail = tail.slice(-MAX_STDERR);
+            cut = true;
+        }
+    });
+    return () => (cut ? tail.slice(tail.indexOf('\n') + 1 || tail.length) : tail)
+        .split(/[\r\n]+/).filter(line => line.trim()).slice(-3);
+}
+
 const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
-    let process;
+    let process, readErrors;
+    const startedAt = Date.now();
     const urls = Array.isArray(streamInfo.urls) ? streamInfo.urls : [streamInfo.urls];
     const probe = new AbortController();
     let stopped = false;
@@ -82,21 +100,44 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
     if (res.destroyed) return finish();
     res.once('close', () => finish());
 
+    // finish() stops FFmpeg when the client leaves, which is not a failure
+    let reported = false;
+    const reportFailure = (exit, error) => {
+        if (stopped || reported) return;
+        reported = true;
+        const { urls, subtitles, filename, metadata } = streamInfo;
+        const known = [urls, subtitles, filename, filename?.replace(/\.\w+$/, ''), metadata];
+        logEvent('ffmpeg', {
+            req: res.req?._logId, svc: streamInfo.service, type: streamInfo.type,
+            exit, ms: Date.now() - startedAt,
+            ...(error && describeError(error, known)),
+            ...(readErrors && { msg: readErrors().map(line => cleanMessage(line, known)).join(' | ') }),
+        });
+    };
+
     try {
         const args = [
-            '-loglevel', '-8',
+            '-loglevel', env.accessLog ? 'error' : '-8',
             ...ffargs,
         ];
 
         process = spawn(...getCommand(args), {
             windowsHide: true,
             stdio: [
-                'inherit', 'inherit', 'inherit',
+                'inherit', 'inherit', env.accessLog ? 'pipe' : 'inherit',
                 'pipe'
             ],
         });
 
-        const exitCode = once(process, 'close').then(([code]) => code, () => -1);
+        if (env.accessLog) readErrors = collectErrors(process.stderr);
+
+        const exitCode = once(process, 'close').then(([code, signal]) => {
+            if (code !== 0) reportFailure(code ?? signal);
+            return code;
+        }, error => {
+            reportFailure('spawn', error);
+            return -1;
+        });
         const [,,, muxOutput] = process.stdio;
 
         res.setHeader('Connection', 'keep-alive');
@@ -119,7 +160,8 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
         // the download complete if the renderer exits successfully.
         const [code] = await Promise.all([exitCode, pipeline(muxOutput, res, { end: false })]);
         finish(code === 0);
-    } catch {
+    } catch (error) {
+        reportFailure('pipe', error);
         finish();
     }
 }
