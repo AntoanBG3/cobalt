@@ -81,7 +81,7 @@ docker build --platform linux/amd64 -t cobalt-api:local .
 Run the offline API and FFmpeg fixture tests inside the image (`--network none` verifies zero external provider calls):
 
 ```bash
-docker run --rm --platform linux/amd64 --network none \
+docker run --rm --log-driver none --platform linux/amd64 --network none \
   -e API_URL=http://127.0.0.1:9900/ -e API_PORT=9900 \
   -v "$PWD/wizard/tests/api.test.mjs:/app/fixture.test.mjs:ro" \
   -v "$PWD/wizard/tests/logging.test.mjs:/app/logging.test.mjs:ro" \
@@ -93,7 +93,7 @@ Build and run the page image, then run the Playwright smoke tests:
 
 ```bash
 docker build -f wizard/page.Dockerfile -t cobalt-page:local .
-docker run --rm -d --name cobalt-page-test -p 127.0.0.1:9910:80 \
+docker run --rm -d --log-driver json-file --name cobalt-page-test -p 127.0.0.1:9910:80 \
   -e API_URL=http://127.0.0.1:9911 cobalt-page:local
 
 node --test wizard/tests/page.test.cjs
