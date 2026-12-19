@@ -4,7 +4,7 @@ Architecture, patch inventory, local test commands, and release workflow for the
 
 ## Layout
 
-- `patches/` — 29 ordered unified diffs (`0001`–`0030`; `0019`'s review fixes were folded into the patches they fixed) applied on top of fresh upstream `imputnet/cobalt:main` during each build. Patches already merged upstream are skipped automatically. A patch whose surrounding lines moved upstream is placed with a 3-way merge and CI warns to refresh it; a patch that truly conflicts fails CI so it can be refreshed or dropped.
+- `patches/` — 30 ordered unified diffs (`0001`–`0031`; `0019`'s review fixes were folded into the patches they fixed) applied on top of fresh upstream `imputnet/cobalt:main` during each build. Patches already merged upstream are skipped automatically. A patch whose surrounding lines moved upstream is placed with a 3-way merge and CI warns to refresh it; a patch that truly conflicts fails CI so it can be refreshed or dropped.
 - `apply-patches.sh` — Applies `patches/*.patch` onto a checkout of upstream `imputnet/cobalt` (`bash wizard/apply-patches.sh /path/to/upstream`).
 - `upstream-backports/` — Reference diffs used by `apply-patches.sh` to detect when upstream has already absorbed changes carried by the stack.
 - `page/` — Lightweight Windows 98 web client styled with [98.css](https://github.com/jdan/98.css) (MIT) that talks directly to a cobalt API instance (Turnstile sessions, tunnels, pickers, direct-download toggle, and YouTube transcripts).
@@ -44,6 +44,7 @@ Architecture, patch inventory, local test commands, and release workflow for the
 | `0028-loom-audio-and-flac.patch` | Enable Loom audio extraction (removing `"loom"` from `audioIgnore`) and add lossless `flac` audio output. |
 | `0029-twitch-vods-and-gql-fix.patch` | Support Twitch VODs and Highlights (`/videos/:id`) via HLS (respecting `DURATION_LIMIT`) and parameterize Twitch GraphQL clip queries. |
 | `0030-youtube-clips-and-timestamp-trimming.patch` | Add YouTube Clips (`/clip/:clipId`) and universal `clipStart`/`clipEnd` FFmpeg timestamp trimming. |
+| `0031-instagram-profile-picture.patch` | Support Instagram profile picture downloads (`/:username`, `/_u/:username`) with HD user-info upgrade, HTML/og:image fallback, and reserved-path filtering. |
 
 ## Images and CI
 
