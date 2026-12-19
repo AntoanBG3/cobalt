@@ -1,5 +1,6 @@
 import { genericUserAgent } from "../../config.js";
 import { createStream } from "../../stream/manage.js";
+import { describeError, logEvent } from "../../misc/event-log.js";
 
 // threads.com serves a minimal logged-out gating shell to requests that
 // lack a believable browser fingerprint. sending the full set of headers
@@ -198,7 +199,8 @@ async function getPost({ user, postId, dispatcher }) {
             return { error: "content.post.unavailable" };
 
         html = await response.text();
-    } catch {
+    } catch (error) {
+        logEvent('service', { svc: 'threads', stage: 'page', ...describeError(error, [user, postId]) });
         return { error: "fetch.fail" };
     }
 
