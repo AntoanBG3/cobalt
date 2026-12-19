@@ -444,6 +444,13 @@ before(async () => {
     assert.notEqual(+env.tunnelPort, 9900);
 });
 
+test("a malformed tunnel link is rejected without crashing the server", async () => {
+    for (const key of ["id", "exp", "sig", "sec", "iv"]) {
+        const res = await get(`${api}/tunnel?${key}[toString]=x`);
+        assert.equal(res.status, 400, key);
+    }
+});
+
 test("HLS rewrite serves a fresh playlist; a failed size probe is optional", async () => {
     const tunnel = createInternalStream(source + "/wrong-type.m3u8", { service: "bsky" });
     const res = await get(tunnel, { redirect: "manual" });

@@ -156,6 +156,9 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
     let activeTranscodes = 0;
 
     app.set('trust proxy', ['loopback', 'uniquelocal']);
+    // the default parser turns ?id[toString]=x into an object
+    // that throws when it's converted to a string
+    app.set('query parser', 'simple');
 
     if (env.accessLog) {
         app.use((req, res, next) => {
