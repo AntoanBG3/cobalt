@@ -13,6 +13,7 @@ import { extract } from "../processing/url.js";
 import { Bright, Cyan } from "../misc/console-text.js";
 import { hashHmac } from "../security/secrets.js";
 import { createRequestId, describeError, getCompletion, logEvent } from "../misc/event-log.js";
+import { countRequests, startDailyTotals } from "../misc/daily-totals.js";
 import { createStore } from "../store/redis-ratelimit.js";
 import { randomizeCiphers } from "../misc/randomize-ciphers.js";
 import { verifyTurnstileToken } from "../security/turnstile.js";
@@ -191,6 +192,11 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
             });
             next();
         });
+    }
+
+    if (env.dailyTotals) {
+        startDailyTotals(env.dailyTotalsFile);
+        app.use(countRequests);
     }
 
     app.use('/', cors({

@@ -6,6 +6,7 @@ import { create as contentDisposition } from "content-disposition-header";
 
 import { env } from "../config.js";
 import { cleanMessage, describeError, logEvent, markFailed } from "../misc/event-log.js";
+import { countFFmpegFailure } from "../misc/daily-totals.js";
 import { destroyInternalStream } from "./manage.js";
 import { hlsExceptions } from "../processing/service-config.js";
 import { closeResponse, estimateTunnelLength, estimateAudioMultiplier } from "./shared.js";
@@ -105,6 +106,7 @@ const render = async (res, streamInfo, ffargs, estimateMultiplier) => {
     const reportFailure = (exit, error) => {
         if (stopped || reported) return;
         reported = true;
+        countFFmpegFailure();
         const { urls, subtitles, filename, metadata } = streamInfo;
         const known = [urls, subtitles, filename, filename?.replace(/\.\w+$/, ''), metadata];
         logEvent('ffmpeg', {
