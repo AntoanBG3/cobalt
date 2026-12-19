@@ -5,7 +5,7 @@ Self-hosted media downloader API and lightweight Windows 98 web client, forked f
 [![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The `wizard` branch automatically merges upstream `main` weekly, runs 64 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
+This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The `wizard` branch automatically merges upstream `main` weekly, runs 80 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
 
 ## Quickstart
 
@@ -159,7 +159,9 @@ In addition to upstream variables in [docs/api-env-variables.md](docs/api-env-va
 | `GLOBAL_TUNNEL_RATELIMIT_WINDOW` | `60` | Global `GET /tunnel` rate-limit window in seconds |
 | `GLOBAL_TUNNEL_RATELIMIT_MAX` | `0` (disabled) | Max total `GET /tunnel` requests across all IPs per window |
 | `MAX_CONCURRENT_TRANSCODES` | `0` (unlimited) | Max simultaneous FFmpeg merge/remux/audio/gif tunnels (`503` when full) |
-| `ACCESS_LOG` | `0` | Set to `1` for structured access logs with HMAC-hashed client IP tags |
+| `ACCESS_LOG` | `0` | Set to `1` for structured access and failure logs with HMAC-hashed client IP tags |
+| `DAILY_TOTALS` | `1` | Set to `0` to turn off the [anonymous daily totals](wizard/README.md#logs-and-daily-totals) |
+| `DAILY_TOTALS_FILE` | none | Also keep the daily totals in this JSON file |
 
 ## Documentation
 
