@@ -3,11 +3,16 @@ import { resolveRedirectingURL } from "../url.js";
 
 const videoRegex = /"url":"(https:\/\/v1\.pinimg\.com\/videos\/[^"]+)"/g;
 const imageRegex = /(https:\/\/i\.pinimg\.com\/(originals|\d+x)\/[^"'\s\\<>]+\.(?:jpe?g|png|gif|webp))/gi;
+const previewRegex = /<meta[^>]*\bog:image"[^>]*>/i;
 const notFoundRegex = /"__typename"\s*:\s*"PinNotFound"/;
 
 function rankImage(url, sizeBucket) {
     if (sizeBucket.toLowerCase() === "originals") return Number.MAX_SAFE_INTEGER;
     return parseInt(sizeBucket, 10) || 0;
+}
+
+function getImageHash(url) {
+    return url.split("/").pop().split(".")[0];
 }
 
 function getExtension(url) {
@@ -52,13 +57,19 @@ export default async function(o) {
         audioFilename: `pinterest_${id}_audio`
     }
 
-    const imageCandidates = [...html.matchAll(imageRegex)]
+    // the page also includes images of other pins, so only pick
+    // between different sizes of the image that belongs to this one
+    const images = [...html.matchAll(imageRegex)];
+    const preview = html.match(previewRegex)?.[0].match(imageRegex)?.[0];
+    const ownImage = preview || images[0]?.[1];
+    if (!ownImage) return { error: "fetch.empty" };
+
+    const imageCandidates = images
+        .filter(([, link]) => getImageHash(link) === getImageHash(ownImage))
         .map(([, link, bucket]) => ({ link, rank: rankImage(link, bucket) }))
         .sort((a, b) => b.rank - a.rank);
 
-    const imageLink = imageCandidates[0]?.link;
-    if (!imageLink) return { error: "fetch.empty" };
-
+    const imageLink = imageCandidates[0].link;
     const imageType = getExtension(imageLink);
 
     return {

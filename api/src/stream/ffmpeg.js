@@ -134,6 +134,14 @@ const getClipDuration = (streamInfo) => {
     return duration > 0 ? duration : undefined;
 };
 
+// seeking lands on the cue before the clip, and its negative timestamp would
+// shift the whole file. drop cues that end before the clip starts, and cut
+// the beginning of those that are already on screen at that point.
+const trimSubtitles = [
+    "noise=drop='lte(pts+duration,0)'",
+    "setts=pts='max(PTS,0)':dts='max(DTS,0)':duration='DURATION+min(PTS,0)'",
+].join(',');
+
 const remux = async (streamInfo, res) => {
     const format = streamInfo.filename.split('.').pop();
     const urls = Array.isArray(streamInfo.urls) ? streamInfo.urls : [streamInfo.urls];
@@ -151,9 +159,11 @@ const remux = async (streamInfo, res) => {
 
     if (streamInfo.subtitles) {
         args.push(
+            ...(clipStart !== undefined ? ['-ss', String(clipStart)] : []),
             '-i', streamInfo.subtitles,
             '-map', `${urls.length}:s`,
             '-c:s', format === 'mp4' ? 'mov_text' : 'webvtt',
+            ...(clipStart !== undefined ? ['-bsf:s', trimSubtitles] : []),
         );
     }
 

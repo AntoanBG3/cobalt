@@ -294,6 +294,9 @@ export default function({
         if (action === "video" && (responseType === "redirect" || params.type === "proxy")) {
             responseType = "tunnel";
             params.type = "remux";
+        } else if (action === "muteVideo") {
+            responseType = "tunnel";
+            params.type = "mute";
         } else if (action === "audio" && params.type === "proxy") {
             params.type = "audio";
             params.audioCopy = true;

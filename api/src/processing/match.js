@@ -200,6 +200,7 @@ export default async function({ host, patternMatch, params, authType }) {
                     id: patternMatch.id,
                     user: patternMatch.user,
                     url,
+                    isAudioOnly,
                     alwaysProxy: params.alwaysProxy,
                 });
                 break;
