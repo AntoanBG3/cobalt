@@ -112,7 +112,8 @@ jobs:
           docker run --rm --network none \
             -e API_URL=http://127.0.0.1:9900/ -e API_PORT=9900 \
             -v "$PWD/wizard/tests/api.test.mjs:/app/fixture.test.mjs:ro" \
-            "$API_IMAGE" sh -c 'node --test --test-force-exit fixture.test.mjs src/processing/helpers/tests/captions.test.js test/*.test.js'
+            -v "$PWD/wizard/tests/logging.test.mjs:/app/logging.test.mjs:ro" \
+            "$API_IMAGE" sh -c 'node --test --test-force-exit fixture.test.mjs logging.test.mjs src/processing/helpers/tests/captions.test.js test/*.test.js'
 
       - uses: actions/setup-node@v4
         with:
