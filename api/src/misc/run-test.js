@@ -14,6 +14,7 @@ class MockResponse extends Writable {
         this.headersSent = false;
     }
     setHeader() {}
+    removeHeader() {}
     status(code) { this.statusCode = code; return this; }
     sendStatus(code) { this.statusCode = code; this.end(); return this; }
     _write(chunk, _, cb) { this.bytes += chunk.length; this.headersSent = true; cb(); }
@@ -33,12 +34,18 @@ async function drainTunnel(tunnelUrl) {
     }
 
     const res = new MockResponse();
+    let timer;
     await new Promise((resolve, reject) => {
+        // also keeps node from exiting in the middle of the test
+        timer = setTimeout(() => {
+            res.destroy();
+            reject(`tunnel did not finish in time, got ${res.bytes} bytes`);
+        }, 60000);
         res.on('finish', resolve);
         res.on('close', resolve);
         res.on('error', reject);
         stream(res, streamInfo).catch(reject);
-    });
+    }).finally(() => clearTimeout(timer));
 
     return res;
 }
