@@ -11,12 +11,16 @@ This is a maintained public fork of [imputnet/cobalt](https://github.com/imputne
 
 ### Docker Compose
 
-Run the API and lightweight Windows 98 page together:
+Save this as `docker-compose.yml` to run the API and lightweight Windows 98 page together. Docker builds both images from this repository:
 
 ```yaml
 services:
   cobalt-api:
-    image: ghcr.io/antoanbg3/wizard-cobalt-api:wizard
+    image: wizard-cobalt-api
+    build:
+      context: https://github.com/AntoanBG3/wizard-cobalt.git#main
+      args:
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
     container_name: cobalt-api
     init: true
     read_only: true
@@ -45,7 +49,10 @@ services:
       - "127.0.0.1:9000:9000"
 
   cobalt-page:
-    image: ghcr.io/antoanbg3/wizard-cobalt-page:wizard
+    image: wizard-cobalt-page
+    build:
+      context: https://github.com/AntoanBG3/wizard-cobalt.git#main
+      dockerfile: wizard/page.Dockerfile
     container_name: cobalt-page
     restart: unless-stopped
     environment:
@@ -60,7 +67,9 @@ services:
 docker compose up -d
 ```
 
-For local-only testing without Cloudflare Turnstile, omit `TURNSTILE_SITEKEY`, `TURNSTILE_SECRET`, and `JWT_SECRET`, and set `CORS_WILDCARD: "1"`.
+The first start builds the images, which takes a few minutes. To update later, run `docker compose build --pull && docker compose up -d`.
+
+For local-only testing without Cloudflare Turnstile, omit `TURNSTILE_SITEKEY`, `TURNSTILE_SECRET`, and `JWT_SECRET`, set `CORS_WILDCARD: "1"`, and set `API_URL` to `http://localhost:9000/` in both services. The page is then at `http://localhost:8080/`.
 
 ## What This Fork Adds
 
@@ -92,7 +101,7 @@ For local-only testing without Cloudflare Turnstile, omit `TURNSTILE_SITEKEY`, `
 
 ### Lightweight Win98 Web Client (`cobalt-page`)
 
-`ghcr.io/antoanbg3/wizard-cobalt-page:wizard` serves a static [98.css](https://github.com/jdan/98.css) downloader page on Nginx as a lightweight alternative to the Svelte frontend. At container startup, `40-wizard-config.sh` writes `API_URL` into `config.js` and generates a strict `Content-Security-Policy` header locked to that API origin and Cloudflare Turnstile.
+The `wizard-cobalt-page` image serves a static [98.css](https://github.com/jdan/98.css) downloader page on Nginx as a lightweight alternative to the Svelte frontend. At container startup, `40-wizard-config.sh` writes `API_URL` into `config.js` and generates a strict `Content-Security-Policy` header locked to that API origin and Cloudflare Turnstile.
 
 ## API Extensions
 
