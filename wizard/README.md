@@ -1,6 +1,6 @@
 # Fork notes
 
-Technical overview of the `main` branch of [AntoanBG3/cobalt](https://github.com/AntoanBG3/cobalt), a maintained fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The branch carries all fork changes directly in the repository and merges upstream `main` weekly.
+Technical overview of the `main` branch of [AntoanBG3/wizard-cobalt](https://github.com/AntoanBG3/wizard-cobalt), a maintained fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The branch carries all fork changes directly in the repository and merges upstream `main` weekly.
 
 ## Layout
 
@@ -64,7 +64,7 @@ git push
 
 ### Rollback
 
-Pin both services in `docker-compose.yml` to the last known-good versioned tag pair from an earlier [workflow run](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml), then run:
+Pin both services in `docker-compose.yml` to the last known-good versioned tag pair from an earlier [workflow run](https://github.com/AntoanBG3/wizard-cobalt/actions/workflows/wizard.yml), then run:
 
 ```bash
 docker compose pull && docker compose up -d

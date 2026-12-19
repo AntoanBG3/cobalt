@@ -2,7 +2,7 @@
 
 Self-hosted media downloader API and lightweight Windows 98 web client, forked from upstream `imputnet/cobalt` with bug fixes, extractor repairs, new audio/clip modes, and rate-limit hardening.
 
-[![wizard images](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/cobalt/actions/workflows/wizard.yml)
+[![wizard images](https://github.com/AntoanBG3/wizard-cobalt/actions/workflows/wizard.yml/badge.svg)](https://github.com/AntoanBG3/wizard-cobalt/actions/workflows/wizard.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 This is a maintained public fork of [imputnet/cobalt](https://github.com/imputnet/cobalt). The `main` branch automatically merges upstream `main` weekly, runs 80 offline API and FFmpeg regression tests alongside Playwright Chromium and WebKit smoke tests, and publishes verified Docker images to GitHub Container Registry.
