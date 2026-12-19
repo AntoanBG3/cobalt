@@ -3,6 +3,7 @@ import { create as contentDisposition } from "content-disposition-header";
 
 import { destroyInternalStream } from "./manage.js";
 import { getHeaders, closeRequest, closeResponse, pipe } from "./shared.js";
+import { describeError, getCompletion, logEvent } from "../misc/event-log.js";
 
 const defaultAgent = new Agent();
 
@@ -12,7 +13,15 @@ export default async function (streamInfo, res) {
         closeRequest(abortController);
         destroyInternalStream(streamInfo.urls);
     };
-    const shutdown = () => {
+    let status;
+    const logFailure = (error) => logEvent('stream', {
+        req: res.req?._logId, svc: streamInfo.service, stage: 'proxy', status,
+        ...(error && describeError(error, [streamInfo.urls, streamInfo.filename])),
+    });
+    const shutdown = (error) => {
+        // a client that went away is not a failure
+        const clientLeft = res.destroyed && getCompletion(res) === 'cancelled';
+        if (error && !clientLeft && !abortController.signal.aborted) logFailure(error);
         cleanup();
         closeResponse(res);
     };
@@ -27,8 +36,10 @@ export default async function (streamInfo, res) {
             maxRedirections: 16,
             dispatcher: defaultAgent,
         });
+        status = statusCode;
 
         if ((statusCode !== 200 && statusCode !== 206) || headers['content-length'] === '0') {
+            logFailure();
             cleanup();
             return res.status(statusCode >= 400 ? statusCode : 502)
                 .type('text/plain').send('The source did not return a downloadable file.');
@@ -44,7 +55,7 @@ export default async function (streamInfo, res) {
         }
 
         pipe(stream, res, shutdown);
-    } catch {
-        shutdown();
+    } catch (error) {
+        shutdown(error);
     }
 }
