@@ -41,7 +41,7 @@
         "undici": "^6.29.1",
         "url-pattern": "1.0.3",
         "youtubei.js": "18.1.0",
-        "zod": "^4.2.1"
+        "zod": "^4.6.6"
     },
     "optionalDependencies": {
         "freebind": "^0.2.3",
