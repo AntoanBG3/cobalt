@@ -1,6 +1,6 @@
 import cors from "cors";
 import http from "node:http";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { setGlobalDispatcher, EnvHttpProxyAgent } from "undici";
 import { getCommit, getBranch, getRemote, getVersion } from "@imput/version-info";
 
@@ -407,6 +407,7 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
         const checkSafeLength = sig.length === 43 && sec.length === 43 && iv.length === 22;
 
         if (!checkQueries || !checkBaseLength || !checkSafeLength) {
+            req._logError = "error.api.tunnel.invalid_query";
             return res.status(400).end();
         }
 
@@ -416,6 +417,11 @@ export const runAPI = async (express, app, __dirname, isPrimary = true) => {
 
         const streamInfo = await verifyStream(id, sig, exp, sec, iv);
         if (!streamInfo?.service) {
+            req._logError = streamInfo?.status === 401
+                ? "error.api.tunnel.invalid_signature"
+                : streamInfo?.status === 404
+                    ? "error.api.tunnel.expired"
+                    : "error.api.tunnel.verify_failed";
             return res.status(streamInfo.status).end();
         }
 

@@ -656,3 +656,16 @@ else { countFFmpegFailure(); setTimeout(() => process.exit(0), 300); }
     assert.equal(totalsOf(output[0]).ffmpegFailures, 3);
     assert.equal(Object.values(JSON.parse(readFileSync(file, "utf8")).days)[0].ffmpegFailures, 3);
 });
+
+test("invalid tunnel requests log an error code and startup emits no rate-limit deprecation warning", async () => {
+    const api = await startAPI({ ACCESS_LOG: "1", DAILY_TOTALS: "0" });
+    assert.ok(!api.startup.some(line => line.includes("WRN_ERL_DEPRECATED_DEFAULT_EXPORT")), api.startup.join("\n"));
+
+    assert.equal((await api.get("/tunnel")).status, 400);
+    await api.line("access", /GET \/tunnel 400 .*err=error\.api\.tunnel\.invalid_query\b/);
+
+    const badSig = `/tunnel?id=${"a".repeat(21)}&exp=${"1".repeat(13)}&sig=${"b".repeat(43)}&sec=${"c".repeat(43)}&iv=${"d".repeat(22)}`;
+    assert.equal((await api.get(badSig)).status, 401);
+    await api.line("access", /GET \/tunnel 401 .*err=error\.api\.tunnel\.invalid_signature\b/);
+    await api.stop();
+});
