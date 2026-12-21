@@ -9,7 +9,7 @@ RUN cd /page && \
     mv app.js "app.${app}.js" && mv style.css "style.${style}.css" && \
     sed -i "s/app\.js/app.${app}.js/; s/style\.css/style.${style}.css/" index.html
 
-FROM nginx:1.29-alpine
+FROM nginx:1.30-alpine
 COPY --from=assets /css/node_modules/98.css/dist/98.css /css/node_modules/98.css/dist/ms_sans_serif*.woff* /usr/share/nginx/html/
 COPY --from=assets /page/ /usr/share/nginx/html/
 COPY wizard/nginx.conf.template /etc/nginx/wizard.conf.template

@@ -120,7 +120,7 @@ jobs:
         env:
           PAGE_IMAGE: ${{ steps.meta.outputs.page }}:${{ steps.meta.outputs.page_tag }}
         run: |
-          npm install --prefix "$RUNNER_TEMP/wizard-tests" --no-audit --no-fund playwright-core@1.63.0
+          npm install --prefix "$RUNNER_TEMP/wizard-tests" --no-audit --no-fund playwright-core@1.66.0
           "$RUNNER_TEMP/wizard-tests/node_modules/.bin/playwright-core" install --with-deps chromium webkit
           docker run -d --name wizard-test-page -p 127.0.0.1:9910:80 \
             -e API_URL=http://127.0.0.1:9911 "$PAGE_IMAGE"

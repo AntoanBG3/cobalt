@@ -50,7 +50,7 @@ The totals hold service names, error codes, and numbers only:
 | Image | Contents | Tags |
 |---|---|---|
 | `ghcr.io/antoanbg3/wizard-cobalt-api` | Cobalt API from this repository | `wizard`, `<version>-<upstream-sha>-<fork-sha7>` |
-| `ghcr.io/antoanbg3/wizard-cobalt-page` | `wizard/page/` on `nginx:1.29-alpine` | `wizard`, `<fork-sha>` (full 40-char SHA) |
+| `ghcr.io/antoanbg3/wizard-cobalt-page` | `wizard/page/` on `nginx:1.30-alpine` | `wizard`, `<fork-sha>` (full 40-char SHA) |
 
 Both images include Docker `HEALTHCHECK` definitions. Nginx omits successful local health checks (`User-Agent: wizard-healthcheck`) from the access log. After publishing, a `deploy` job runs on the self-hosted `wizard` runner to roll out `cobalt-api` and `cobalt-web`, tagging the previous images under `rollback/cobalt-{api,web}:pre-*`, verifying `127.0.0.1:9021/` and `https://dl.peychev.uk/`, and rolling back automatically on failure.
 
