@@ -1,5 +1,5 @@
 # Win98-style downloader page for a cobalt API. Build context: repo root.
-FROM node:24-alpine AS assets
+FROM node:26-alpine AS assets
 WORKDIR /css
 RUN npm install --no-audit --no-fund 98.css@0.1.21
 COPY wizard/page/ /page/
