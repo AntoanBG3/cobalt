@@ -4,6 +4,7 @@ name: wizard images
 #   ghcr.io/<owner>/wizard-cobalt-api:wizard   cobalt api from this fork
 #   ghcr.io/<owner>/wizard-cobalt-page:wizard  the Win98-style page in wizard/page
 # Fetches and merges upstream imputnet/cobalt main weekly so upstream fixes arrive without a manual merge.
+# If a merge conflict or test fails, the running version stays and a Telegram message is sent.
 # Only runs on the main branch push the merge, publish and deploy. A manual run on another branch builds and
 # tests that branch merged with upstream, and stops there.
 
@@ -162,6 +163,18 @@ jobs:
           docker tag "$PAGE:$PAGE_TAG" "$PAGE:wizard"
           docker push "$API:wizard"
           docker push "$PAGE:wizard"
+
+  build-failed:
+    name: Report a failed build
+    needs: release
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, wizard]
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: |
+          /usr/local/bin/homeserver-notify "Cobalt update FAILED to build" \
+            "The running version is unchanged. ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
   deploy:
     name: Deploy to wizard
