@@ -35,6 +35,7 @@ jobs:
       api_tag: ${{ steps.meta.outputs.api_tag }}
       page: ${{ steps.meta.outputs.page }}
       page_tag: ${{ steps.meta.outputs.page_tag }}
+      upstream: ${{ steps.merge.outputs.upstream }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -170,11 +171,14 @@ jobs:
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, wizard]
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
-      - run: |
-          /usr/local/bin/homeserver-notify "Cobalt update FAILED to build" \
-            "The running version is unchanged. ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_AT: imputnet/cobalt@${{ needs.release.outputs.upstream }}
+        run: |
+          "$HOME/bin/deploy-notify" build-failed Cobalt --upstream "$UPSTREAM_AT"
 
   deploy:
     name: Deploy to wizard
@@ -200,13 +204,29 @@ jobs:
           API_TAG: ${{ needs.release.outputs.api_tag }}
           PAGE_IMAGE: ${{ needs.release.outputs.page }}
           PAGE_TAG: ${{ needs.release.outputs.page_tag }}
+          UPSTREAM_AT: imputnet/cobalt@${{ needs.release.outputs.upstream }}
         run: |
           set -euo pipefail
 
           STACK_DIR="$HOME/docker/cobalt"
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
           mkdir -p "$DOCKER_CONFIG"
-          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          # wizard's own script writes the Telegram message, the same for every app there, and lists what changed.
+          tell() {
+            local event=$1
+            shift
+            [ ! -x "$HOME/bin/deploy-notify" ] || GH_TOKEN=$GHCR_TOKEN "$HOME/bin/deploy-notify" "$event" Cobalt "$API_TAG" \
+              --site dl.peychev.uk --commit "$GITHUB_SHA" --upstream "$UPSTREAM_AT" "$@" || true
+          }
+          outcome="It stopped before the running version was touched."
+          finish() {
+            status=$?
+            trap - EXIT
+            [ "$status" -eq 0 ] || tell failed --outcome "$outcome"
+            rm -rf "$DOCKER_CONFIG"
+            exit "$status"
+          }
+          trap finish EXIT
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
 
           docker pull "${API_IMAGE}:${API_TAG}"
@@ -217,6 +237,7 @@ jobs:
           [ -n "$PREV_API" ] && docker tag "$PREV_API" "rollback/cobalt-api:pre-${API_TAG}" || true
           [ -n "$PREV_WEB" ] && docker tag "$PREV_WEB" "rollback/cobalt-web:pre-${PAGE_TAG::7}" || true
 
+          outcome="The new version didn't start. Cobalt may be down."
           docker tag "${API_IMAGE}:${API_TAG}" "${API_IMAGE}:wizard"
           docker tag "${PAGE_IMAGE}:${PAGE_TAG}" "${PAGE_IMAGE}:wizard"
           (cd "$STACK_DIR" && docker compose up -d --no-build cobalt-api cobalt-web)
@@ -233,17 +254,17 @@ jobs:
 
           if [ "$healthy" != "true" ]; then
             echo "Health check failed for cobalt; rolling back!" >&2
-            [ -n "$PREV_API" ] && docker tag "$PREV_API" "${API_IMAGE}:wizard" || true
-            [ -n "$PREV_WEB" ] && docker tag "$PREV_WEB" "${PAGE_IMAGE}:wizard" || true
-            (cd "$STACK_DIR" && docker compose up -d --no-build cobalt-api cobalt-web) || true
-            if [ -x /usr/local/bin/homeserver-notify ]; then
-              /usr/local/bin/homeserver-notify "Cobalt deploy FAILED ($API_TAG)" "Health check failed; rolled back to previous images." || true
+            if [ -z "$PREV_API" ] || [ -z "$PREV_WEB" ]; then
+              outcome="It never became healthy, and there were no previous images to go back to. Cobalt may be down."
+            elif docker tag "$PREV_API" "${API_IMAGE}:wizard" && docker tag "$PREV_WEB" "${PAGE_IMAGE}:wizard" &&
+              (cd "$STACK_DIR" && docker compose up -d --no-build cobalt-api cobalt-web); then
+              outcome="It never became healthy. The previous version was started again."
+            else
+              outcome="It never became healthy, and the rollback FAILED too. Cobalt may be down."
             fi
             exit 1
           fi
 
           echo "dl.peychev.uk is live on api=${API_TAG} page=${PAGE_TAG::7}"
-          if [ -x /usr/local/bin/homeserver-notify ]; then
-            /usr/local/bin/homeserver-notify "Cobalt deployed ($API_TAG)" "dl.peychev.uk is live on api=${API_TAG}, page=${PAGE_TAG::7}." || true
-          fi
+          tell deployed
           docker image prune -f --filter "until=168h" > /dev/null 2>&1 || true
